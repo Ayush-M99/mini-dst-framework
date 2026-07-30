@@ -1,0 +1,14 @@
+seed: 0xDEADBEEF
+drop_probability: 0.3
+max_delay_ticks: 50
+clock_skew:
+  "n1": 0
+  "n2": 10
+  "n3": -5
+crash_schedule:
+  - node: "n2"
+    crash_time: 500
+    recover_time: 1500
+  - node: "n3"
+    crash_time: 1000
+    recover_time: 2000

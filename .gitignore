@@ -1,0 +1,12 @@
+# Go
+/bin/
+*.exe
+*.test
+
+# Node / frontend build output
+pkg/visualization/node_modules/
+pkg/visualization/dist/
+
+# OS
+.DS_Store
+Thumbs.db
