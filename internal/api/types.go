@@ -1,0 +1,68 @@
+package api
+
+import "time"
+
+type RunStatus string
+
+const (
+	StatusRunning RunStatus = "running"
+	StatusPaused  RunStatus = "paused"
+	StatusPassed  RunStatus = "passed"
+	StatusFailed  RunStatus = "failed"
+	StatusStopped RunStatus = "stopped"
+)
+
+// StartRunRequest is the POST /api/runs body. Seed is a decimal/hex string
+// (not a JSON number) for the same reason sim.RunMetadata.Seed is one —
+// seeds routinely exceed 2^53, where JS numbers start losing precision.
+// Zero-value fields fall back to defaults in Manager.StartRun.
+type StartRunRequest struct {
+	Seed            string  `json:"seed,omitempty"`
+	Nodes           int     `json:"nodes,omitempty"`
+	MaxEvents       uint64  `json:"maxEvents,omitempty"`
+	DropProbability float64 `json:"dropProbability,omitempty"`
+	MaxDelayTicks   uint64  `json:"maxDelayTicks,omitempty"`
+	StopOnViolation bool    `json:"stopOnViolation"`
+}
+
+type RunSummary struct {
+	ID             string     `json:"id"`
+	Seed           uint64     `json:"seed,string"`
+	Nodes          int        `json:"nodes"`
+	Status         RunStatus  `json:"status"`
+	EventCount     int        `json:"eventCount"`
+	ViolationCount int        `json:"violationCount"`
+	StartedAt      *time.Time `json:"startedAt,omitempty"`
+	FinishedAt     *time.Time `json:"finishedAt,omitempty"`
+	TracePath      string     `json:"tracePath"`
+}
+
+// NodeStatus is the live role/term snapshot for one node, folded from each
+// batch of streamed events.
+type NodeStatus struct {
+	Role string `json:"role"`
+	Term uint64 `json:"term"`
+}
+
+type Metrics struct {
+	Step   int     `json:"step"`
+	Health float64 `json:"health"`
+}
+
+// Message is one WebSocket frame sent on /api/runs/:id/stream.
+type Message struct {
+	Type           string                `json:"type"` // "batch" | "violation" | "done"
+	NodeStatuses   map[string]NodeStatus `json:"nodeStatuses,omitempty"`
+	Metrics        *Metrics              `json:"metrics,omitempty"`
+	LogLines       []string              `json:"logLines,omitempty"`
+	Violation      *ViolationMsg         `json:"violation,omitempty"`
+	Status         RunStatus             `json:"status,omitempty"`
+	EventCount     int                   `json:"eventCount,omitempty"`
+	ViolationCount int                   `json:"violationCount,omitempty"`
+}
+
+type ViolationMsg struct {
+	InvariantName string `json:"invariantName"`
+	Message       string `json:"message"`
+	EventIndex    uint64 `json:"eventIndex"`
+}
