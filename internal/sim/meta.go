@@ -5,6 +5,8 @@ import (
 	"os"
 	"path/filepath"
 	"strings"
+
+	"mini-dst/internal/config"
 )
 
 // RunMetadata captures the seed and configuration a run was produced with.
@@ -64,4 +66,39 @@ func LoadRunMetadata(tracePath string) (*RunMetadata, error) {
 		return nil, err
 	}
 	return &meta, nil
+}
+
+// BuildRunMetadata maps a SimConfig into the RunMetadata sidecar shape.
+// Shared by cmd/simulator's `simulate` command and internal/api's live
+// Runner, so both write the exact same sidecar format.
+func BuildRunMetadata(cfg config.SimConfig, faultConfigPath string) RunMetadata {
+	nodes := make([]string, len(cfg.Cluster.Nodes))
+	for i, n := range cfg.Cluster.Nodes {
+		nodes[i] = string(n)
+	}
+	clockSkew := make(map[string]int64, len(cfg.Faults.ClockSkew))
+	for node, skew := range cfg.Faults.ClockSkew {
+		clockSkew[string(node)] = skew
+	}
+	crashSchedule := make([]CrashEventMeta, len(cfg.Faults.CrashSchedule))
+	for i, ce := range cfg.Faults.CrashSchedule {
+		crashSchedule[i] = CrashEventMeta{
+			Node:        string(ce.NodeID),
+			CrashTime:   ce.CrashTime,
+			RecoverTime: ce.RecoverTime,
+		}
+	}
+	return RunMetadata{
+		Seed:            cfg.Faults.Seed,
+		Nodes:           nodes,
+		ElectionTickMin: cfg.Cluster.ElectionTickMin,
+		ElectionTickMax: cfg.Cluster.ElectionTickMax,
+		HeartbeatTick:   cfg.Cluster.HeartbeatTick,
+		MaxEvents:       cfg.MaxEvents,
+		FaultConfigPath: faultConfigPath,
+		DropProbability: cfg.Faults.DropProbability,
+		MaxDelayTicks:   cfg.Faults.MaxDelayTicks,
+		ClockSkew:       clockSkew,
+		CrashSchedule:   crashSchedule,
+	}
 }

@@ -13,6 +13,7 @@ import (
 	"mini-dst/internal/batch"
 	"mini-dst/internal/minimize"
 	"mini-dst/internal/config"
+	"mini-dst/internal/export"
 )
 
 func main() {
@@ -46,36 +47,7 @@ func main() {
 // a flat list of per-node deltas with no run-level context, so without this
 // there's no way to tell what config produced a given trace.jsonl.
 func saveRunMetadata(cfg config.SimConfig, faultConfigPath, tracePath string) error {
-	nodes := make([]string, len(cfg.Cluster.Nodes))
-	for i, n := range cfg.Cluster.Nodes {
-		nodes[i] = string(n)
-	}
-	clockSkew := make(map[string]int64, len(cfg.Faults.ClockSkew))
-	for node, skew := range cfg.Faults.ClockSkew {
-		clockSkew[string(node)] = skew
-	}
-	crashSchedule := make([]sim.CrashEventMeta, len(cfg.Faults.CrashSchedule))
-	for i, ce := range cfg.Faults.CrashSchedule {
-		crashSchedule[i] = sim.CrashEventMeta{
-			Node:        string(ce.NodeID),
-			CrashTime:   ce.CrashTime,
-			RecoverTime: ce.RecoverTime,
-		}
-	}
-
-	return sim.SaveRunMetadata(sim.RunMetadata{
-		Seed:            cfg.Faults.Seed,
-		Nodes:           nodes,
-		ElectionTickMin: cfg.Cluster.ElectionTickMin,
-		ElectionTickMax: cfg.Cluster.ElectionTickMax,
-		HeartbeatTick:   cfg.Cluster.HeartbeatTick,
-		MaxEvents:       cfg.MaxEvents,
-		FaultConfigPath: faultConfigPath,
-		DropProbability: cfg.Faults.DropProbability,
-		MaxDelayTicks:   cfg.Faults.MaxDelayTicks,
-		ClockSkew:       clockSkew,
-		CrashSchedule:   crashSchedule,
-	}, tracePath)
+	return sim.SaveRunMetadata(sim.BuildRunMetadata(cfg, faultConfigPath), tracePath)
 }
 
 func printUsage() {
@@ -393,49 +365,6 @@ func exportCmd(args []string) {
 		trace = append(trace, event)
 	}
 
-	type VizTraceEvent struct {
-		EventID     uint64                 `json:"event_id"`
-		LogicalTime uint64                 `json:"logical_time"`
-		NodeID      string                 `json:"node_id"`
-		EventKind   string                 `json:"event_kind"`
-		EventDetail interface{}            `json:"event_detail"`
-		StateBefore map[string]interface{} `json:"state_before"`
-		StateAfter  map[string]interface{} `json:"state_after"`
-		OutMessages []interface{}          `json:"out_messages"`
-		Violations  []interface{}          `json:"violations"`
-	}
-
-	vizTrace := make([]VizTraceEvent, len(trace))
-	for i, e := range trace {
-		var before, after map[string]interface{}
-		json.Unmarshal(e.StateBefore, &before)
-		json.Unmarshal(e.StateAfter, &after)
-
-		// Convert OutMessages
-		outMsgs := make([]interface{}, len(e.OutMessages))
-		for j, msg := range e.OutMessages {
-			outMsgs[j] = msg
-		}
-
-		// Convert Violations
-		violations := make([]interface{}, len(e.Violations))
-		for j, v := range e.Violations {
-			violations[j] = v
-		}
-
-		vizTrace[i] = VizTraceEvent{
-			EventID:     e.EventID,
-			LogicalTime: e.LogicalTime,
-			NodeID:      string(e.NodeID),
-			EventKind:   fmt.Sprintf("%d", e.EventKind),
-			EventDetail: e.EventDetail,
-			StateBefore: before,
-			StateAfter:  after,
-			OutMessages: outMsgs,
-			Violations:  violations,
-		}
-	}
-
 	// Trace files carry no run-level context on their own (see sim.RunMetadata),
 	// so fold the sidecar in here if simulate produced one, letting the
 	// visualizer show what seed/fault config actually generated the trace.
@@ -444,12 +373,9 @@ func exportCmd(args []string) {
 		fmt.Fprintf(os.Stderr, "Warning: failed to read run metadata: %v\n", err)
 	}
 
-	type VizOutput struct {
-		Meta   *sim.RunMetadata `json:"meta,omitempty"`
-		Events []VizTraceEvent  `json:"events"`
-	}
+	vizOutput := export.Convert(trace, meta)
 
-	outData, err := json.MarshalIndent(VizOutput{Meta: meta, Events: vizTrace}, "", "  ")
+	outData, err := json.MarshalIndent(vizOutput, "", "  ")
 	if err != nil {
 		fmt.Fprintf(os.Stderr, "Error marshaling output: %v\n", err)
 		os.Exit(1)
@@ -462,9 +388,9 @@ func exportCmd(args []string) {
 	}
 
 	if meta != nil {
-		fmt.Printf("Exported %d events to %s (with run metadata)\n", len(vizTrace), *output)
+		fmt.Printf("Exported %d events to %s (with run metadata)\n", len(vizOutput.Events), *output)
 	} else {
-		fmt.Printf("Exported %d events to %s (no run metadata found)\n", len(vizTrace), *output)
+		fmt.Printf("Exported %d events to %s (no run metadata found)\n", len(vizOutput.Events), *output)
 	}
 }
 
