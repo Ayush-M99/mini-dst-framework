@@ -34,7 +34,7 @@ func NewRecorder(outputPath string, stopOnViolation bool) (*Recorder, error) {
 	}, nil
 }
 
-func (r *Recorder) Record(ev TraceEvent) {
+func (r *Recorder) Record(ev TraceEvent) TraceEvent {
 	ev.EventID = r.eventIndex
 	r.eventIndex++
 	r.trace = append(r.trace, ev)
@@ -42,6 +42,7 @@ func (r *Recorder) Record(ev TraceEvent) {
 	if r.encoder != nil {
 		r.encoder.Encode(ev)
 	}
+	return ev
 }
 
 func (r *Recorder) RecordViolation(viol invariantpkg.InvariantViolation) {

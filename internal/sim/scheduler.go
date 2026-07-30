@@ -24,6 +24,8 @@ type Scheduler struct {
 	maxEvents       uint64
 	stopOnViolation bool
 	clientCmdSeq    uint64
+	control         *RunControl
+	liveSink        chan<- TraceEvent
 }
 
 func NewScheduler(
@@ -53,6 +55,22 @@ func NewScheduler(
 	}
 }
 
+// SetControl attaches a RunControl so an external caller can pause, resume,
+// or stop this Run() from another goroutine. Nil by default (no-op) — every
+// existing caller (CLI, batch, minimize, tests) is unaffected.
+func (s *Scheduler) SetControl(c *RunControl) {
+	s.control = c
+}
+
+// SetLiveSink attaches a channel that receives a copy of every recorded
+// TraceEvent as it's produced, for live streaming. The send is
+// non-blocking: a slow or absent consumer can never stall the scheduler,
+// since the persisted trace file is always complete regardless of what the
+// live stream drops.
+func (s *Scheduler) SetLiveSink(ch chan<- TraceEvent) {
+	s.liveSink = ch
+}
+
 func (s *Scheduler) nextID() uint64 {
 	id := s.nextEventID
 	s.nextEventID++
@@ -68,6 +86,9 @@ func (s *Scheduler) Run() []TraceEvent {
 	s.injectInitialEvents()
 
 	for !s.queue.Empty() && s.eventsProcessed < s.maxEvents {
+		if s.control != nil && s.control.waitIfPaused() {
+			break
+		}
 		ev := s.queue.PopEvent()
 		s.currentTime = ev.LogicalTime
 		s.network.SetClock(s.currentTime)
@@ -99,7 +120,7 @@ func (s *Scheduler) Run() []TraceEvent {
 			s.recorder.RecordViolation(v)
 		}
 
-		s.recorder.Record(TraceEvent{
+		recorded := s.recorder.Record(TraceEvent{
 			EventID:      evPtr.ID,
 			LogicalTime:  s.currentTime,
 			NodeID:       evPtr.TargetNode,
@@ -110,6 +131,12 @@ func (s *Scheduler) Run() []TraceEvent {
 			OutMessages:  outMsgs,
 			Violations:   violations,
 		})
+		if s.liveSink != nil {
+			select {
+			case s.liveSink <- recorded:
+			default:
+			}
+		}
 
 		if s.stopOnViolation && len(violations) > 0 {
 			break
