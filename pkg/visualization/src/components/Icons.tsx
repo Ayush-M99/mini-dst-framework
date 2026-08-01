@@ -106,6 +106,13 @@ export const CompareIcon: React.FC<IconProps> = ({ size = 14, strokeWidth = 1.6,
   </svg>
 );
 
+export const ClockIcon: React.FC<IconProps> = ({ size = 14, strokeWidth = 1.6, className }) => (
+  <svg {...base(size)} className={className} aria-hidden="true">
+    <circle cx="12" cy="12" r="8.5" stroke="currentColor" strokeWidth={strokeWidth} />
+    <path d="M12 7.5V12l3.2 2" stroke="currentColor" strokeWidth={strokeWidth} strokeLinecap="round" strokeLinejoin="round" />
+  </svg>
+);
+
 export const CursorClickIcon: React.FC<IconProps> = ({ size = 32, strokeWidth = 1.4, className }) => (
   <svg {...base(size)} className={className} aria-hidden="true">
     <path d="M6 4l4 15 2.4-5.6L18 11 6 4z" fill="currentColor" fillOpacity="0.12" stroke="currentColor" strokeWidth={strokeWidth} strokeLinejoin="round" />
