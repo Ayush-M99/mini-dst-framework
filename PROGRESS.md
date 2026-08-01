@@ -6,7 +6,9 @@
 - **Go Version**: 1.22+
 - **Node Version**: 20+ (for visualizer)
 - **Primary Language**: Go (core), TypeScript/React (visualizer)
-- **Go dependencies**: `gopkg.in/yaml.v3` (added 2026-07-30 to parse `--fault-config` YAML; go.mod was previously dependency-free by design — this is the one deliberate exception, for correctness of hex-seed/negative-int parsing over hand-rolling it)
+- **Go dependencies**: `gopkg.in/yaml.v3` (added 2026-07-30 to parse `--fault-config` YAML; go.mod was previously dependency-free by design — this is the one deliberate exception, for correctness of hex-seed/negative-int parsing over hand-rolling it); `github.com/gorilla/websocket` (added 2026-08-02 for `internal/api`'s live run-stream endpoint)
+- **Frontend dependencies (2026-08-02)**: `react-router-dom` (4-page shell routing), `three`/`@types/three` (Monitor page's 3D network topology)
+- **Git**: repo was initialized 2026-08-02 (no `.git` existed before that). Work happens on `feature/live-dst-dashboard`; `main` holds only the pre-existing-code baseline commit.
 
 ---
 
@@ -55,6 +57,7 @@
 | 5.4 | 5 | Integration test: 10k -> <100 events | 🟡 partial | No test file. Manually verified end-to-end against a real `LeaderCompleteness` violation: reduced 3000 -> 1266 events (57.8%), preserving the target violation. Does not hit the <100-event DoD target with current ddmin tuning; unverified at 10k scale |
 | 6.1 | 6 | **Session review + fixes (2026-07-29)** — see close-out below for full list | ✅ completed | All items verified via `go build`, `go vet`, `go test ./...`, and manual CLI runs |
 | 6.2 | 6 | Wire `--fault-config` + run-metadata sidecar + visualizer panel (2026-07-30) | ✅ completed | Verified live with `configs/fault_test.yaml`: real drop/skew/crash values rendered in-browser; see close-out for the known replay-under-drop limitation |
+| 6.3 | 6 | Live DST Dashboard: `cmd/server`/`internal/api` backend + 4-page frontend rebuild (2026-08-02) | 🟡 partial | `go build`/`go test ./...` clean; 17 new `internal/api` tests pass; full run lifecycle (start/pause/resume/stop/list/export) verified against the real running binary via `curl`; `npm run build`/`tsc` clean. **Not verified**: actual browser rendering of the new pages — no browser tool available this session. See close-out below |
 
 ---
 
@@ -69,6 +72,7 @@
 | 2026-07-16 | Phase 4 complete: React visualizer with Timeline, ClusterView, NodeDetail, MessageFlow, InvariantPanel, StateDiff | Begin Phase 5: Minimization |
 | 2026-07-16 | Phase 5 complete: ddmin algorithm, trace replayer, minimize CLI | All phases complete |
 | 2026-07-29 | **Full review found the "Project Complete" claim was false**: zero `_test.go` files existed anywhere despite the ledger marking every test-related item done, and `replay` was a stub. Fixing revealed and repaired much deeper issues. See below. | Investigate the open liveness/churn finding before trusting safety-checker results on real workloads |
+| 2026-08-02 | Live DST Dashboard: new `cmd/server`/`internal/api` Go backend (start/pause/resume/stop/history/export a run over REST+WebSocket) + frontend rebuilt from single-page debugger into a 4-page app (Monitor/Runner/History/Logs). First git commit in this project's history. See below. | Do a real browser click-through of the new pages (not yet done — no browser tool this session); consider Playwright E2E now that there's a live UI worth covering |
 
 **2026-07-29 session — what was actually wrong, and what's fixed:**
 
@@ -120,6 +124,24 @@ Verified live in Chrome: loads a 3000-event trace, cluster view/message flow/nod
 
 ---
 
+**2026-08-02 — Live DST Dashboard: rebuilt the frontend from a single-page offline debugger into a 4-page app with a real live Runner, per `docs/superpowers/specs/2026-07-30-live-dst-dashboard-design.md` and `decisions/009-live-runner-architecture.md`. Also: this is the project's first git commit — the repo had no `.git` at all before this session.**
+
+Backend, new: `internal/sim/control.go` (`RunControl` — pause/resume/stop, nil-safe), `Scheduler.SetControl`/`SetLiveSink` (additive, zero behavior change for existing callers — verified by the full pre-existing `internal/sim` suite passing unchanged), `internal/export` (filled in the previously-empty package with `Convert`, extracted from `cmd/simulator`'s inline export logic so both the CLI and the new API share it), `internal/api` (`Manager`, REST server, WebSocket stream — start/pause/resume/stop/list/export a simulation from HTTP), `cmd/server` (new binary, embeds the built frontend via `go:embed`, serves both API and static assets on one port).
+
+Frontend, rebuilt: `react-router-dom` side-rail shell with 4 pages — Monitor (live metrics, three.js 3D node topology, hand-rolled SVG sparkline, active-nodes table), Runner (start a run with seed/nodes/maxEvents/dropProbability/maxDelayTicks/stopOnViolation, live pause/resume/stop, live log tail), History (lists all runs from `/api/runs`, click through to a run's trace), Logs (today's original debugger — Timeline/ClusterView/MessageFlow/InvariantPanel/NodeDetail/StateDiff/FaultConfigPanel — relocated unchanged, now loads from `/api/runs/:id/export` when opened with a run id, still falls back to static `/trace.json` with none, so the old offline `export`-then-open workflow still works with no backend running).
+
+Deliberately not built (see ADR 009 §5 for the full list and why): mid-run fault-parameter tuning (locked in at Start; only real pause/resume/stop), per-node clock-skew/crash-schedule editing in the UI (config-file only), and the Stitch mockup's "Jitter Simulation"/"Burst Loss Mode"/"Dynamic Skew" toggles — none of those map to a real `FaultConfig` field, so no fake controls shipped.
+
+**Verified:**
+- `go build ./...` and `go test ./...` clean throughout, including after every scheduler/recorder change — zero regression on the pre-existing suite (raft, sim, invariantpkg, batch, config).
+- `internal/api`: 17 real tests (Manager start/pause/resume/stop/terminal-state, history scan + cache, live publish/subscribe, REST handlers via `httptest`, WebSocket via a real `gorilla/websocket` client against `httptest.NewServer`) — all pass.
+- Full real lifecycle exercised against the actual running `cmd/server` binary (not just unit tests): started a run via `curl`, paused it (step counter stopped advancing), resumed it, stopped it, confirmed `GET /api/runs` lists it with the right status/counts, confirmed `GET /api/runs/:id/export` returns real trace data — this is the same flow the Runner/History/Logs pages drive, just exercised at the HTTP layer directly.
+- `npm run build` (tsc + vite) clean after every frontend task; bundle grew to ~680KB gzipped ~184KB after adding three.js — expected and already accepted as a tradeoff when three.js was chosen over skipping the 3D view.
+- **Not verified**: actual browser rendering of the new pages (Monitor's 3D view, Runner's live UI, History's table) — this session had no browser automation tool loaded, so "the UI looks right and updates live" was confirmed via `tsc`/build success and direct API testing, not by looking at rendered pixels. Do the real click-through (start a run in a browser tab, watch Monitor update live, check History, open a run in Logs) before trusting this is visually correct, not just type-safe and API-correct.
+- Playwright E2E: still absent — pre-existing gap (flagged in this file's own Verification Summary above before this session started), not newly introduced.
+
+---
+
 ## Decisions Log (Pointer to decisions/)
 
 | ADR | Title | Status |
@@ -132,6 +154,7 @@ Verified live in Chrome: loads a 3000-event trace, cluster view/message flow/nod
 | 006 | RNG: xoshiro256++ + splitmix64 | decided |
 | 007 | Trace Format: JSONL streaming | decided |
 | 008 | Invariant Set: 4 safety + 2 liveness | decided |
+| 009 | Live Runner Architecture: Go backend + RunControl + WS streaming | decided |
 
 ---
 
@@ -144,7 +167,7 @@ Verified live in Chrome: loads a 3000-event trace, cluster view/message flow/nod
 | 1 Raft | All transitions tested; golden traces stable | 🟡 unit-tested, not property-tested; determinism was broken and is now fixed+tested (not at golden-fixture scale) |
 | 2 Sim | 100 runs same seed = identical traces; replay matches | 🟡 verified at 5 repeats, not 100; replay verified exact including on violation-triggering traces |
 | 3 Invariant | Injected bugs caught; batch reports generated | 🟡 4 safety checkers unit-tested; 2 liveness checkers untested; batch reports work and are now traceable per-seed |
-| 4 Visualizer | Loads trace, scrubs, shows diff, jumps to violation | 🟡 builds clean; no E2E coverage (no Playwright dependency exists) |
+| 4 Visualizer | Loads trace, scrubs, shows diff, jumps to violation | 🟡 builds clean; scrub/diff/jump logic unchanged from the verified 2026-07-30 pass, now reachable via `/logs` and `/logs/:runId` (backend-fed or static-file, see 2026-08-02 close-out) behind a new 4-page router shell; new pages (Monitor/Runner/History) confirmed via API-level testing and `tsc`/build, not browser rendering; still no E2E coverage (no Playwright dependency exists) |
 | 5 Minimize | 10k event trace → <100 events preserving violation | 🟡 works end-to-end on a real violation (3000→1266 events); doesn't hit the <100 target, untested at 10k |
 
 ### Verification Commands
