@@ -1,0 +1,49 @@
+export type RunStatus = 'running' | 'paused' | 'passed' | 'failed' | 'stopped';
+
+export interface StartRunRequest {
+  seed?: string;
+  nodes?: number;
+  maxEvents?: number;
+  dropProbability?: number;
+  maxDelayTicks?: number;
+  stopOnViolation: boolean;
+}
+
+export interface RunSummary {
+  id: string;
+  seed: string; // wire format is a JSON string (precision-safe for large seeds)
+  nodes: number;
+  status: RunStatus;
+  eventCount: number;
+  violationCount: number;
+  startedAt?: string;
+  finishedAt?: string;
+  tracePath: string;
+}
+
+export interface NodeStatus {
+  role: 'follower' | 'candidate' | 'leader' | 'unknown';
+  term: number;
+}
+
+export interface Metrics {
+  step: number;
+  health: number;
+}
+
+export interface ViolationMsg {
+  invariantName: string;
+  message: string;
+  eventIndex: number;
+}
+
+export interface WsMessage {
+  type: 'batch' | 'violation' | 'done';
+  nodeStatuses?: Record<string, NodeStatus>;
+  metrics?: Metrics;
+  logLines?: string[];
+  violation?: ViolationMsg;
+  status?: RunStatus;
+  eventCount?: number;
+  violationCount?: number;
+}
