@@ -1048,3 +1048,15 @@ button.diff-row.diff-group:hover { background: #ffffff05; }
     radial-gradient(circle at 50% 40%, #ffffff05, transparent 70%);
 }
 .topology-3d-mount canvas { display: block; }
+
+/* ---------------------------------------------------------------------
+   History page
+------------------------------------------------------------------------ */
+.history-page { padding: 24px; }
+.history-header { display: flex; align-items: center; justify-content: space-between; margin-bottom: 16px; }
+
+.history-table { width: 100%; border-collapse: collapse; font-size: 12.5px; }
+.history-table th { text-align: left; padding: 10px 14px; color: var(--text-dim); font-size: 10.5px; text-transform: uppercase; border-bottom: 1px solid var(--border-subtle); }
+.history-table td { padding: 10px 14px; border-bottom: 1px solid var(--border-subtle); }
+.history-table a { color: var(--accent); text-decoration: none; }
+.history-table a:hover { text-decoration: underline; }
