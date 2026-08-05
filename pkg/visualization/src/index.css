@@ -296,9 +296,13 @@ a:hover { text-decoration: underline; text-decoration-thickness: 2px; text-under
 .pill.info { background: var(--blue); color: var(--white); }
 .pill-dot { width: 7px; height: 7px; background: currentColor; flex: none; }
 
+/* One role→colour mapping, shared by the roster pills, the term chart
+   legend and the 3D topology. leader = yellow, candidate = red,
+   follower = blue. Diverging here makes the same cluster look like two
+   different clusters depending on which panel you read. */
 .pill.role-leader { background: var(--yellow); }
-.pill.role-candidate { background: var(--blue); color: var(--white); }
-.pill.role-follower { background: var(--paper-top); }
+.pill.role-candidate { background: var(--red); color: var(--white); }
+.pill.role-follower { background: var(--blue); color: var(--white); }
 .pill.role-unknown { background: var(--paper-dim); }
 
 /* Inputs: hard edges, ink border, no rounding */
@@ -1294,15 +1298,40 @@ input[type='checkbox'] {
   background: var(--paper-high);
   font-family: var(--font-mono); font-size: 11px; font-weight: 700; text-transform: uppercase;
 }
-.invariant-summary-counts { display: flex; gap: var(--s3); }
+.invariant-summary h3 {
+  font-family: var(--font-display);
+  font-size: 12px;
+  letter-spacing: 0.08em;
+  text-transform: uppercase;
+}
+.invariant-summary-counts { display: flex; gap: var(--s2); }
 .invariant-list { display: flex; flex-direction: column; }
-.invariant-row { display: flex; align-items: flex-start; gap: var(--s2); padding: var(--s2) var(--s3); border-bottom: 1px solid var(--line); }
+/* Each row is a block: a full-width <button> summary, plus an optional
+   detail strip underneath when the invariant is tripped. */
+.invariant-row { border-bottom: 1px solid var(--line); }
 .invariant-row.tripped { background: var(--red-pale); }
 .invariant-status-icon { flex: none; margin-top: 2px; }
 .invariant-status-icon.good { color: var(--ink-soft); }
 .invariant-status-icon.bad { color: var(--red-deep); }
-.invariant-row-main { flex: 1; min-width: 0; }
-.invariant-row-body { display: flex; align-items: baseline; gap: var(--s2); flex-wrap: wrap; }
+
+/* The summary is a real <button>, so its UA styles have to be reset or it
+   shrink-wraps its content and the row collapses into overlapping text. */
+.invariant-row-main {
+  display: flex;
+  align-items: flex-start;
+  gap: var(--s2);
+  width: 100%;
+  padding: var(--s2) var(--s3);
+  border: 0;
+  background: none;
+  color: inherit;
+  font: inherit;
+  text-align: left;
+  cursor: pointer;
+}
+.invariant-row-main:disabled { cursor: default; }
+.invariant-row-main:not(:disabled):hover { background: rgba(26, 26, 26, 0.06); }
+.invariant-row-body { display: flex; flex-direction: column; gap: 2px; flex: 1; min-width: 0; }
 .invariant-row-name { font-family: var(--font-mono); font-size: 12px; font-weight: 700; }
 .invariant-row-kind {
   /* Explicit margin, not just the parent's gap: the name and kind are
@@ -1314,12 +1343,52 @@ input[type='checkbox'] {
   font-family: var(--font-mono); font-size: 9px; font-weight: 700;
   letter-spacing: 0.08em; text-transform: uppercase; color: var(--ink);
 }
-.invariant-row-desc { font-size: 11px; color: var(--ink-soft); }
-.invariant-row-idx { font-family: var(--font-mono); font-size: 10px; font-weight: 700; }
-.invariant-detail { padding: var(--s2) var(--s3); }
-.invariant-detail-msg { font-family: var(--font-mono); font-size: 11px; word-break: break-word; }
-.invariant-jump { margin-top: var(--s2); }
-.invariant-clean { padding: var(--s3); font-family: var(--font-mono); font-size: 11px; color: var(--ink-soft); }
+.invariant-row-desc { font-size: 11px; color: var(--ink-soft); line-height: 1.35; }
+.invariant-row-idx { flex: none; font-family: var(--font-mono); font-size: 10px; font-weight: 700; }
+
+.invariant-detail {
+  display: flex;
+  flex-direction: column;
+  align-items: flex-start;
+  gap: var(--s2);
+  padding: 0 var(--s3) var(--s3) calc(var(--s3) + 21px);
+}
+.invariant-detail-msg {
+  display: block;
+  padding: var(--s2);
+  border: 2px solid var(--ink);
+  background: var(--white);
+  font-family: var(--font-mono);
+  font-size: 11px;
+  line-height: 1.45;
+  word-break: break-word;
+}
+.invariant-jump {
+  display: inline-flex; align-items: center; gap: 6px;
+  min-height: 34px; padding: 0 var(--s3);
+  border: 2px solid var(--ink);
+  background: var(--ink);
+  color: var(--paper);
+  font-family: var(--font-display);
+  font-size: 11px; font-weight: 700; letter-spacing: 0.04em; text-transform: uppercase;
+  cursor: pointer;
+  transition: background 140ms linear, color 140ms linear;
+}
+.invariant-jump:hover { background: var(--yellow); color: var(--ink); }
+
+.invariant-clean {
+  display: flex; align-items: flex-start; gap: var(--s3);
+  padding: var(--s3);
+  font-size: 12px;
+  color: var(--ink-soft);
+}
+.invariant-clean strong {
+  display: block;
+  font-family: var(--font-display);
+  font-size: 13px;
+  text-transform: uppercase;
+  color: var(--ink);
+}
 
 /* State diff */
 .state-diff { border: 2px solid var(--ink); background: var(--white); max-height: 260px; overflow: auto; }
