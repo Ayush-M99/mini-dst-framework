@@ -3,7 +3,17 @@ import { Link } from 'react-router-dom';
 import { startRun, pauseRun, resumeRun, stopRun } from '../lib/api';
 import { useLiveRunStore } from '../store/liveRunStore';
 import type { RunSummary } from '../types/run';
-import { PlayIcon, PauseIcon } from '../components/Icons';
+import { PlayIcon, PauseIcon, StopIcon } from '../components/Icons';
+
+function classifyLine(line: string): string {
+  const l = line.toLowerCase();
+  if (l.includes('violation') || l.includes('panic')) return 'console-line-err';
+  if (l.includes('drop') || l.includes('timeout') || l.includes('crash')) return 'console-line-warn';
+  if (l.includes('->') || l.includes('append') || l.includes('vote')) return 'console-line-net';
+  return '';
+}
+
+type PhaseState = 'done' | 'active' | 'pending';
 
 const Runner: React.FC = () => {
   const [seed, setSeed] = React.useState('');
@@ -13,10 +23,34 @@ const Runner: React.FC = () => {
   const [maxDelayTicks, setMaxDelayTicks] = React.useState(0);
   const [stopOnViolation, setStopOnViolation] = React.useState(true);
   const [error, setError] = React.useState<string | null>(null);
+  const [elapsed, setElapsed] = React.useState(0);
 
-  const { runId, status, metrics, logLines, connect, disconnect } = useLiveRunStore();
+  const { runId, status, metrics, logLines, violationCount, connect, disconnect } = useLiveRunStore();
+  const consoleRef = React.useRef<HTMLDivElement>(null);
 
-  React.useEffect(() => () => disconnect(), [disconnect]);
+  // Deliberately no disconnect-on-unmount: the live stream belongs to the
+  // app, not to this page. Tearing it down when the operator navigates to
+  // Monitor is exactly backwards — Monitor is where you go to watch the run.
+  // The stream is replaced when a new run starts, and released explicitly
+  // by "New_Config" once a run has finished.
+
+  const isRunning = status === 'running';
+  const isPaused = status === 'paused';
+  const isDone = status === 'passed' || status === 'failed' || status === 'stopped';
+
+  // T+ clock. Ticks only while the run is actually advancing, so a paused
+  // run doesn't accumulate time it never spent executing.
+  React.useEffect(() => {
+    if (!runId) { setElapsed(0); return; }
+    if (!isRunning) return;
+    const t = setInterval(() => setElapsed((e) => e + 1), 1000);
+    return () => clearInterval(t);
+  }, [runId, isRunning]);
+
+  React.useEffect(() => {
+    const el = consoleRef.current;
+    if (el) el.scrollTop = el.scrollHeight;
+  }, [logLines]);
 
   const handleStart = async () => {
     setError(null);
@@ -35,91 +69,288 @@ const Runner: React.FC = () => {
     }
   };
 
-  const isRunning = status === 'running';
-  const isPaused = status === 'paused';
-  const isDone = status === 'passed' || status === 'failed' || status === 'stopped';
+  const hhmmss = (s: number) =>
+    [Math.floor(s / 3600), Math.floor((s % 3600) / 60), s % 60]
+      .map((n) => String(n).padStart(2, '0'))
+      .join(':');
+
+  const progress = metrics && maxEvents > 0 ? Math.min(100, (metrics.step / maxEvents) * 100) : 0;
+
+  const phases: Array<{ name: string; state: PhaseState; meta: string }> = [
+    {
+      name: 'Parameters locked',
+      state: runId ? 'done' : 'pending',
+      meta: runId ? `${nodes} nodes` : 'awaiting'
+    },
+    {
+      name: 'Scheduler executing',
+      state: !runId ? 'pending' : isDone ? 'done' : 'active',
+      meta: metrics ? `${progress.toFixed(0)}%` : '0%'
+    },
+    {
+      name: 'Invariants checked',
+      state: !runId ? 'pending' : violationCount > 0 ? 'active' : isDone ? 'done' : 'pending',
+      meta: `${violationCount} tripped`
+    },
+    {
+      name: 'Trace persisted',
+      state: isDone ? 'done' : 'pending',
+      meta: isDone ? String(status) : 'pending'
+    }
+  ];
 
   return (
-    <div className="runner-page">
-      <h1 className="page-title">Simulation Runner</h1>
-
-      <div className="runner-form">
-        <label className="form-field">
-          <span>Seed (optional, hex or decimal)</span>
-          <input className="mono" value={seed} onChange={(e) => setSeed(e.target.value)} placeholder="random" disabled={!!runId} />
-        </label>
-        <label className="form-field">
-          <span>Nodes</span>
-          <input type="number" min={3} max={9} value={nodes} onChange={(e) => setNodes(Number(e.target.value))} disabled={!!runId} />
-        </label>
-        <label className="form-field">
-          <span>Max Events</span>
-          <input type="number" min={100} value={maxEvents} onChange={(e) => setMaxEvents(Number(e.target.value))} disabled={!!runId} />
-        </label>
-        <label className="form-field">
-          <span>Drop Probability ({(dropProbability * 100).toFixed(0)}%)</span>
-          <input type="range" min={0} max={1} step={0.01} value={dropProbability} onChange={(e) => setDropProbability(Number(e.target.value))} disabled={!!runId} />
-        </label>
-        <label className="form-field">
-          <span>Max Delay Ticks</span>
-          <input type="number" min={0} value={maxDelayTicks} onChange={(e) => setMaxDelayTicks(Number(e.target.value))} disabled={!!runId} />
-        </label>
-        <label className="form-field-checkbox">
-          <input type="checkbox" checked={stopOnViolation} onChange={(e) => setStopOnViolation(e.target.checked)} disabled={!!runId} />
-          <span>Stop on violation</span>
-        </label>
-
-        {!runId && (
-          <button className="icon-btn primary runner-start" onClick={handleStart}>
-            <PlayIcon size={14} /> Start Simulation
-          </button>
-        )}
-        {error && <p className="runner-error">{error}</p>}
+    <div>
+      <div className="page-head">
+        <div>
+          <h1 className="page-title">Simulation_Runner</h1>
+          <span className={`status-strip${status === 'failed' ? ' err' : status === 'passed' ? ' ok' : ''}`}>
+            Status: {(status ?? 'system_ready').toUpperCase()} // Cluster_ID: {runId ? runId.slice(0, 12) : 'unassigned'}
+          </span>
+        </div>
+        <div className="clock">T+ {hhmmss(elapsed)}</div>
       </div>
 
-      {runId && (
-        <div className="runner-live">
-          <div className="runner-live-header">
-            <span className={`pill ${isDone ? (status === 'passed' ? 'ok' : 'tripped') : 'neutral'}`}>{status}</span>
-            <div className="runner-controls">
-              {isRunning && (
-                <button className="icon-btn" onClick={() => pauseRun(runId)} title="Pause">
-                  <PauseIcon size={14} />
+      <div className="runner-grid">
+        <section className="card">
+          <div className="card-head">Fault_Injection</div>
+          <div className="card-body">
+            {/* Parameters are locked once a run starts: the whole point of DST
+                is that a seed plus a config reproduces byte-identically, which
+                mid-run tuning would destroy. */}
+            <label className="field">
+              <div className="field-head">
+                <span className="field-name">Seed</span>
+                <span className="field-value">{seed ? 'fixed' : 'random'}</span>
+              </div>
+              <input
+                className="mono"
+                value={seed}
+                onChange={(e) => setSeed(e.target.value)}
+                placeholder="hex or decimal — blank for random"
+                disabled={!!runId}
+              />
+            </label>
+
+            <label className="field">
+              <div className="field-head">
+                <span className="field-name">Network Latency</span>
+                <span className="field-value yellow">{maxDelayTicks} ticks</span>
+              </div>
+              <input
+                type="range"
+                min={0}
+                max={50}
+                value={maxDelayTicks}
+                onChange={(e) => setMaxDelayTicks(Number(e.target.value))}
+                disabled={!!runId}
+              />
+              <div className="field-scale"><span>0</span><span>25</span><span>50</span></div>
+            </label>
+
+            <label className="field">
+              <div className="field-head">
+                <span className="field-name">Packet Loss</span>
+                <span className="field-value red">{(dropProbability * 100).toFixed(1)}%</span>
+              </div>
+              <input
+                type="range"
+                min={0}
+                max={1}
+                step={0.005}
+                value={dropProbability}
+                onChange={(e) => setDropProbability(Number(e.target.value))}
+                disabled={!!runId}
+              />
+              <div className="field-scale"><span>0.0%</span><span>50.0%</span><span>100%</span></div>
+            </label>
+
+            <label className="field">
+              <div className="field-head">
+                <span className="field-name">Node Count</span>
+                <span className="field-value blue">{nodes}</span>
+              </div>
+              <input
+                type="range"
+                min={3}
+                max={9}
+                step={2}
+                value={nodes}
+                onChange={(e) => setNodes(Number(e.target.value))}
+                disabled={!!runId}
+              />
+              <div className="field-scale"><span>3</span><span>5</span><span>9</span></div>
+            </label>
+
+            <label className="field">
+              <div className="field-head">
+                <span className="field-name">Max Events</span>
+              </div>
+              <input
+                type="number"
+                min={100}
+                step={100}
+                value={maxEvents}
+                onChange={(e) => setMaxEvents(Number(e.target.value))}
+                disabled={!!runId}
+              />
+            </label>
+
+            <label className="field-check">
+              <input
+                type="checkbox"
+                checked={stopOnViolation}
+                onChange={(e) => setStopOnViolation(e.target.checked)}
+                disabled={!!runId}
+              />
+              <span>Halt on violation</span>
+            </label>
+
+            <div className="runner-actions">
+              <button type="button" className="btn btn-ink" onClick={handleStart} disabled={!!runId}>
+                Deploy_Fault
+              </button>
+              {/* Once a run finishes, its parameters stay locked on screen as
+                  the record of what produced the trace. Releasing them is an
+                  explicit act, so the operator can't lose that context by
+                  accident. */}
+              {isDone ? (
+                <button type="button" className="btn btn-yellow" onClick={() => disconnect()}>
+                  New_Config
                 </button>
-              )}
-              {isPaused && (
-                <button className="icon-btn" onClick={() => resumeRun(runId)} title="Resume">
-                  <PlayIcon size={14} />
-                </button>
-              )}
-              {!isDone && (
-                <button className="icon-btn" onClick={() => stopRun(runId)} title="Stop">
-                  Stop
+              ) : (
+                <button
+                  type="button"
+                  className="btn"
+                  onClick={() => {
+                    setSeed('');
+                    setNodes(5);
+                    setMaxEvents(10000);
+                    setDropProbability(0);
+                    setMaxDelayTicks(0);
+                    setStopOnViolation(true);
+                  }}
+                  disabled={!!runId}
+                >
+                  Reset
                 </button>
               )}
             </div>
-          </div>
 
-          {metrics && (
-            <div className="runner-metrics">
-              <div><span className="k">Step</span><span className="v mono">{metrics.step.toLocaleString()}</span></div>
-              <div><span className="k">Health</span><span className="v mono">{metrics.health.toFixed(1)}%</span></div>
+            {error && <p className="runner-error">{error}</p>}
+          </div>
+        </section>
+
+        <section className="card">
+          <div className="card-head">Execution_Timeline</div>
+          <div className="card-body">
+            <div className="exec-timeline">
+              <div className="exec-rail" aria-hidden="true" />
+              <div className="exec-phases">
+                {phases.map((p) => (
+                  <div key={p.name} className={`exec-phase ${p.state}`}>
+                    <span className="exec-phase-name">{p.name}</span>
+                    <span className="exec-phase-time">{p.meta}</span>
+                  </div>
+                ))}
+              </div>
             </div>
-          )}
 
-          <div className="runner-log mono">
-            {logLines.slice(-100).map((line, i) => (
-              <div key={i}>{line}</div>
-            ))}
+            <div className="meter-row" style={{ marginTop: 'var(--s4)' }}>
+              <div className="meter-head">
+                <span>Progress</span>
+                <b>{progress.toFixed(0)}%</b>
+              </div>
+              <div
+                className="meter-track"
+                role="meter"
+                aria-label="Run progress"
+                aria-valuenow={Math.round(progress)}
+                aria-valuemin={0}
+                aria-valuemax={100}
+              >
+                <div className="meter-fill blue" style={{ width: `${progress}%` }} />
+              </div>
+            </div>
+
+            <div className="transport-row" style={{ marginTop: 'var(--s6)' }}>
+              <button
+                type="button"
+                className="transport-btn blue"
+                onClick={isPaused && runId ? () => resumeRun(runId) : handleStart}
+                disabled={isRunning || isDone}
+              >
+                <PlayIcon size={26} />
+                {isPaused ? 'Resume' : 'Start_Sim'}
+              </button>
+              <button
+                type="button"
+                className="transport-btn"
+                onClick={() => runId && pauseRun(runId)}
+                disabled={!isRunning}
+              >
+                <PauseIcon size={26} />
+                Pause
+              </button>
+              <button
+                type="button"
+                className="transport-btn red"
+                onClick={() => runId && stopRun(runId)}
+                disabled={!runId || isDone}
+              >
+                <StopIcon size={26} />
+                Terminate
+              </button>
+            </div>
+
+            <div className="runner-kpis">
+              <div className="kpi yellow">
+                <div className="kpi-k">Events</div>
+                <div className="kpi-v">{metrics ? metrics.step.toLocaleString() : '0'}</div>
+              </div>
+              <div className="kpi">
+                <div className="kpi-k">Node_Count</div>
+                <div className="kpi-v">{nodes}</div>
+              </div>
+              <div className={`kpi ${violationCount > 0 ? 'red' : ''}`}>
+                <div className="kpi-k">Violations</div>
+                <div className="kpi-v">{violationCount}</div>
+              </div>
+              <div className="kpi">
+                <div className="kpi-k">Health</div>
+                <div className="kpi-v">{metrics ? `${metrics.health.toFixed(0)}%` : '—'}</div>
+              </div>
+            </div>
+
+            {isDone && runId && (
+              <Link className="btn btn-yellow btn-block" style={{ marginTop: 'var(--s6)' }} to={`/logs/${runId}`}>
+                Open in Log_Explorer
+              </Link>
+            )}
           </div>
+        </section>
+      </div>
 
-          {isDone && (
-            <Link className="icon-btn primary" to={`/logs/${runId}`}>
-              View in Logs
-            </Link>
-          )}
+      <section className="console">
+        <div className="console-head">
+          <span>Real-Time_Output</span>
+          <span className="console-legend">
+            <span><i style={{ background: 'var(--yellow)' }} /> System</span>
+            <span><i style={{ background: '#ff6b5e' }} /> Error</span>
+            <span><i style={{ background: '#6f9bff' }} /> Network</span>
+          </span>
         </div>
-      )}
+        <div className="console-body" ref={consoleRef}>
+          {logLines.length === 0 && (
+            <div className="console-empty">
+              [00:00:00] Idle — deploy a fault configuration to begin streaming.
+            </div>
+          )}
+          {logLines.slice(-300).map((line, i) => (
+            <div key={i} className={classifyLine(line)}>{line}</div>
+          ))}
+        </div>
+      </section>
     </div>
   );
 };

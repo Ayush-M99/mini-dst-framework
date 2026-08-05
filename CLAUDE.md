@@ -47,13 +47,32 @@ This file contains project-specific rules for the Mini Deterministic Simulation 
 - interface{} in hot paths (use generics or concrete types)
 - Ad-hoc error strings (use catalogued error codes)
 
-## Visual Design Direction (for Phase 4)
+## Visual Design Direction (Phase 4)
 
-- **Tone**: Technical / Stark
-- **Signature Element**: Monospace log-style timeline with syntax highlighting
-- **Avoid**: Purple gradients, generic dashboard look, soft rounded cards
-- **Typography**: JetBrains Mono (code), IBM Plex Sans (UI)
-- **Color**: Dark mode default, single accent (amber #D4A843), tinted neutrals
+Superseded 2026-08-06. The design system is now **Bauhaus / Neo-Brutalist**,
+taken from `stitch_mini_dst_visualizer_new.zip` → `bauhaus/DESIGN.md` and the
+`tailwind.config` block embedded in each mockup's `code.html`. That export is
+the spec; this section restates it and loses to it on any conflict.
+
+- **North star**: form follows function. Bold, raw, high contrast.
+- **Tone**: technical / graphic / unapologetic
+- **Signature element**: flat colour blocks with hard offset shadows and a
+  monospace log stream on inverted ink
+- **Typography**: Space Grotesk (display, 500/700 only), Inter (body),
+  JetBrains Mono (code + all numerics). All self-hosted from `public/fonts`;
+  no CDN link, so the app renders identically offline.
+- **Colour**: light warm paper `#f5f0e8`, ink `#1a1a1a`, accents yellow
+  `#ffcc00` / red `#e63b2e` / blue `#0055ff`. One accent per block.
+- **Elevation**: thick 2–4px ink borders and solid offset shadows
+  (`4px 4px 0 #1a1a1a`). Never blur, never soft shadow.
+- **Radius**: `0` everywhere except dot/pill affordances.
+- **Avoid**: gradients on surfaces, glassmorphism, soft shadows, rounded
+  cards, purple, generic dashboard chrome.
+
+Previous direction (dark mode, amber `#D4A843`, IBM Plex Sans) is retired.
+Colour is load-bearing here — yellow = leader, red = violation, blue =
+follower — so the shell also sets `darkreader-lock`; generic dark-mode
+extensions destroy that mapping.
 
 ## Decision Log
 

@@ -1,4 +1,5 @@
 import { BrowserRouter, Routes, Route } from 'react-router-dom';
+import TopBar from './components/TopBar';
 import SideNav from './components/SideNav';
 import Monitor from './pages/Monitor';
 import Runner from './pages/Runner';
@@ -9,6 +10,7 @@ function App() {
   return (
     <BrowserRouter>
       <div className="shell">
+        <TopBar />
         <SideNav />
         <main className="shell-main">
           <Routes>

@@ -44,6 +44,8 @@ export const useLiveRunStore = create<LiveRunState>((set, get) => ({
       closeStream();
       closeStream = null;
     }
-    set({ runId: null });
+    // Clear the whole slice, not just the id: a half-cleared store leaves
+    // Monitor rendering a stale status strip for a run it no longer has.
+    set({ runId: null, status: null, nodeStatuses: {}, metrics: null, logLines: [], violationCount: 0 });
   }
 }));

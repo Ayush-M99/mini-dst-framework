@@ -22,7 +22,16 @@ const Sparkline: React.FC<SparklineProps> = ({ values, width = 480, height = 64 
 
   return (
     <svg width="100%" viewBox={`0 0 ${width} ${height}`} className="sparkline-svg" preserveAspectRatio="none">
-      <polyline points={points.join(' ')} fill="none" stroke="var(--accent)" strokeWidth={1.5} />
+      {/* vectorEffect keeps the stroke 2.5px on screen despite the
+          non-uniform scaling that preserveAspectRatio="none" applies. */}
+      <polyline
+        points={points.join(' ')}
+        fill="none"
+        stroke="var(--blue)"
+        strokeWidth={2.5}
+        strokeLinejoin="round"
+        vectorEffect="non-scaling-stroke"
+      />
     </svg>
   );
 };

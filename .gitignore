@@ -13,3 +13,8 @@ Thumbs.db
 
 # Local harness state
 .claude/
+
+# Local server run artifacts
+run_traces/
+traces/
+*.zip

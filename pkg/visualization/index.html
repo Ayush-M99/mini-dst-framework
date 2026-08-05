@@ -4,10 +4,15 @@
     <meta charset="UTF-8" />
     <link rel="icon" type="image/svg+xml" href="/favicon.svg" />
     <meta name="viewport" content="width=device-width, initial-scale=1.0" />
-    <title>Mini DST Visualizer</title>
-    <link rel="preconnect" href="https://fonts.googleapis.com">
-    <link rel="preconnect" href="https://fonts.gstatic.com" crossorigin>
-    <link href="https://fonts.googleapis.com/css2?family=JetBrains+Mono:wght@400;500;700&family=IBM+Plex+Sans:wght@400;500;600;700&display=swap" rel="stylesheet">
+    <meta name="color-scheme" content="light" />
+    <!-- This UI commits to a single light Bauhaus palette in which colour is
+         load-bearing (yellow = leader, red = violation, blue = follower).
+         Generic dark-mode extensions recolour those semantics into noise, so
+         opt out of Dark Reader's auto-inversion the way it documents. -->
+    <meta name="darkreader-lock" />
+    <title>SYS_SIM_v2.0 | Mini DST</title>
+    <!-- Fonts are self-hosted from /public/fonts and declared in index.css.
+         No Google Fonts link: the app must render identically offline. -->
   </head>
   <body>
     <div id="root"></div>

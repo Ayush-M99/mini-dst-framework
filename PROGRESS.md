@@ -58,6 +58,7 @@
 | 6.1 | 6 | **Session review + fixes (2026-07-29)** — see close-out below for full list | ✅ completed | All items verified via `go build`, `go vet`, `go test ./...`, and manual CLI runs |
 | 6.2 | 6 | Wire `--fault-config` + run-metadata sidecar + visualizer panel (2026-07-30) | ✅ completed | Verified live with `configs/fault_test.yaml`: real drop/skew/crash values rendered in-browser; see close-out for the known replay-under-drop limitation |
 | 6.3 | 6 | Live DST Dashboard: `cmd/server`/`internal/api` backend + 4-page frontend rebuild (2026-08-02) | 🟡 partial | `go build`/`go test ./...` clean; 17 new `internal/api` tests pass; full run lifecycle (start/pause/resume/stop/list/export) verified against the real running binary via `curl`; `npm run build`/`tsc` clean. **Not verified**: actual browser rendering of the new pages — no browser tool available this session. **New pre-existing gap surfaced**: liveness-violation counts aren't tied to a jump-able trace event — see close-out below |
+| 6.4 | 6 | Bauhaus visual rebuild from `stitch_mini_dst_visualizer_new.zip` + browser verification (2026-08-06) | ✅ completed | `tsc --noEmit` + `npm run build` + `go build ./...` clean. All four pages driven in a real Chrome window against the running `cmd/server` binary: started a simulation from the Runner form, watched it stream live on Monitor (3D topology, log tail, meters, roster), confirmed a real invariant violation was caught and surfaced, loaded History (stats, comparative chart, run cards, archive table) and Log_Explorer (filters, search, scrubber, event table, TRACE_DETAILS). Three real bugs found and fixed in the process — see close-out |
 
 ---
 
@@ -73,6 +74,7 @@
 | 2026-07-16 | Phase 5 complete: ddmin algorithm, trace replayer, minimize CLI | All phases complete |
 | 2026-07-29 | **Full review found the "Project Complete" claim was false**: zero `_test.go` files existed anywhere despite the ledger marking every test-related item done, and `replay` was a stub. Fixing revealed and repaired much deeper issues. See below. | Investigate the open liveness/churn finding before trusting safety-checker results on real workloads |
 | 2026-08-02 | Live DST Dashboard: new `cmd/server`/`internal/api` Go backend (start/pause/resume/stop/history/export a run over REST+WebSocket) + frontend rebuilt from single-page debugger into a 4-page app (Monitor/Runner/History/Logs). First git commit in this project's history. See below. | Do a real browser click-through of the new pages (not yet done — no browser tool this session); consider Playwright E2E now that there's a live UI worth covering |
+| 2026-08-06 | Frontend rebuilt to the Bauhaus/Neo-Brutalist system from `stitch_mini_dst_visualizer_new.zip` (ADR 010): full `index.css` rewrite, new `TopBar`, rewritten `SideNav`/Monitor/Runner/History/Logs, flat-shaded 3D topology, Space Grotesk self-hosted. Verified by driving the running server in a real Chrome window, not by inspecting the build output. Three real bugs found and fixed while driving it — see below. | Add Playwright E2E now that every page has been exercised by hand; close the liveness-violation gap (carried over) |
 
 **2026-07-29 session — what was actually wrong, and what's fixed:**
 
@@ -142,6 +144,77 @@ Deliberately not built (see ADR 009 §5 for the full list and why): mid-run faul
 
 **New finding surfaced by this session's e2e pass, not fixed — pre-existing, not introduced by this work:** a run's `violationCount` in `RunSummary`/History can be nonzero while zero events in that same run's exported trace have a non-empty `violations` array. Root cause is in the pre-existing `Scheduler.Run()`/`RunReplay()` (untouched by this session, `internal/sim/scheduler.go:178-179` and `:299-300`): liveness violations (`EventualLeader`, `EventualCommit`) are checked once after the loop ends and passed to `recorder.RecordViolation`, which increments the violation count, but — unlike safety violations — are never attached to any individual `TraceEvent.Violations`. The Logs page's InvariantPanel and Timeline violation-jump markers only ever read per-event `violations`, so a liveness violation is invisible there even though Runner/History correctly report it happened. Reproduced live: `simulate --seed 42 --events 500` → summary reports 1 violation, but `grep '"violations":\[{' ` on both the raw `.jsonl` and the exported JSON finds zero non-empty entries. Not fixed here — it's a data-model gap (liveness violations need their own event-index association to be jump-to-able) that predates and is independent of the Runner/Monitor/History work, surfaced only because those new pages are the first place a violation count is shown outside the CLI's stdout.
 
+### 2026-08-06 — Bauhaus visual rebuild + first real browser verification
+
+A newer Stitch export (`stitch_mini_dst_visualizer_new.zip`) replaced the one
+the Phase 4 UI was built from. It carries a full design system — Bauhaus /
+Neo-Brutalist, light warm paper, yellow/red/blue on ink, Space Grotesk — that
+directly contradicts the dark-amber direction recorded in `CLAUDE.md`. The
+conflict was flagged, resolved in the export's favour per the explicit
+instruction, and written up as **ADR 010**; `CLAUDE.md`'s design section was
+rewritten rather than left stale.
+
+Rebuilt: `index.css` from scratch (~1000 lines of token-driven system), new
+`TopBar`, rewritten `SideNav`, Monitor, Runner, History and Logs, plus a
+flat-shaded `NetworkTopology3D` (unlit cubes + black edge outlines — shading
+is a gradient and this system has none). Space Grotesk 500/700 was downloaded
+into `public/fonts` so the app still renders identically with no network.
+
+**This was the first session in which the UI was actually driven in a browser
+rather than only built.** That is the point: every bug below was invisible to
+`tsc`, `npm run build` and `go test`, and all three were found within minutes
+of clicking around.
+
+1. **SPA deep links 404'd.** `cmd/server` mounted the embedded `dist` behind a
+   plain `http.FileServer`. `/` worked; `/runner`, `/history` and `/logs/<id>`
+   returned `404 page not found`, so every deep link and every browser reload
+   of a non-root route was broken. Fixed with `spaHandler`, which falls back
+   to `index.html` for extensionless paths that aren't real files — genuine
+   missing assets still 404, because those carry an extension.
+2. **Navigating away from Runner killed the live run.** Runner had a
+   `useEffect(() => () => disconnect(), [])` cleanup, so switching to Monitor
+   — the page whose entire purpose is watching the running simulation —
+   tore down the WebSocket and cleared `runId`, leaving Monitor showing
+   "No active run". Removed: the stream belongs to the app, not the page.
+   Releasing it is now an explicit `New_Config` action, which also re-enables
+   the locked parameter form (previously a dead end after a run finished).
+3. **`disconnect()` left the store half-cleared.** It reset `runId` but not
+   `status`, so Monitor rendered a stale `STATUS: FAILED` strip for a run it
+   no longer had. Now clears the whole slice.
+
+Also fixed while looking at real pixels: execution-timeline rows read
+meta-before-name ("AWAITING PARAMETERS LOCKED"); History run labels derived
+from `id.slice(-4)` were near-identical across runs because run ids share a
+nanosecond prefix; a 3-run comparative chart stretched each bar into a slab;
+invariant name and kind collided with no separation.
+
+One environmental finding worth recording: a Dark Reader extension was
+inverting the whole palette in the test browser. The CSS was correct — the
+extension was repainting it. Since colour is load-bearing here (yellow =
+leader, red = violation, blue = follower), the shell now declares
+`darkreader-lock` and `color-scheme: light`.
+
+Verified live against `go run ./cmd/server` with an embedded production
+build: started a simulation from the Runner form, watched it stream on
+Monitor (3D topology with the leader rendered larger, tailing log stream,
+health/quorum meters, node roster, term chart), saw a **real invariant
+violation** caught and surfaced in the red stat block and the top-bar chip,
+then loaded History (totals, success rate, comparative chart, run cards,
+archive table) and Log_Explorer (severity filters, search, scrubber, event
+table, TRACE_DETAILS with raw dump + state diff + invariant panel).
+
+Carried over, unchanged and still not fixed: liveness violations are counted
+at end-of-run but never attached to a `TraceEvent`, so a run can report
+`status: failed` with zero jump-able violations in the trace. Confirmed again
+this session (a 10k-event run finished `failed` with `0 VIOL` streamed). Root
+cause is in the pre-existing `internal/sim/scheduler.go`; out of scope for a
+frontend rebuild, but it is the most misleading thing left in the product.
+
+Still not done: Playwright E2E. Every page has now been exercised by hand,
+which is exactly the point at which writing the specs is cheap.
+
+---
+
 ---
 
 ## Decisions Log (Pointer to decisions/)
@@ -157,6 +230,7 @@ Deliberately not built (see ADR 009 §5 for the full list and why): mid-run faul
 | 007 | Trace Format: JSONL streaming | decided |
 | 008 | Invariant Set: 4 safety + 2 liveness | decided |
 | 009 | Live Runner Architecture: Go backend + RunControl + WS streaming | decided |
+| 010 | Bauhaus/Neo-Brutalist design system replaces dark amber theme | decided |
 
 ---
 

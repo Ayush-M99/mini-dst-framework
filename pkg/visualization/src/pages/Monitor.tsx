@@ -1,86 +1,213 @@
 import React from 'react';
+import { Link } from 'react-router-dom';
 import { useLiveRunStore } from '../store/liveRunStore';
 import Sparkline from '../components/Sparkline';
 import NetworkTopology3D from '../components/NetworkTopology3D';
-import { ServerIcon } from '../components/Icons';
+import { ServerIcon, ActivityIcon, AlertIcon, LayersIcon } from '../components/Icons';
 
 const roleClass: Record<string, string> = {
   follower: 'role-follower',
   candidate: 'role-candidate',
   leader: 'role-leader',
-  unknown: 'neutral'
+  unknown: 'role-unknown'
 };
 
+// Log severity is derived from the line's own text, not from a separate
+// channel — the backend emits one flat stream and the classification has to
+// stay in sync with `formatLogLine` in internal/api/publish.go.
+function severityOf(line: string): '' | 'err' | 'warn' | 'net' {
+  const l = line.toLowerCase();
+  if (l.includes('violation') || l.includes('panic')) return 'err';
+  if (l.includes('drop') || l.includes('timeout') || l.includes('crash')) return 'warn';
+  if (l.includes('->') || l.includes('append') || l.includes('vote')) return 'net';
+  return '';
+}
+
 const Monitor: React.FC = () => {
-  const { runId, status, nodeStatuses, metrics, violationCount } = useLiveRunStore();
+  const { runId, status, nodeStatuses, metrics, violationCount, logLines } = useLiveRunStore();
   const [healthHistory, setHealthHistory] = React.useState<number[]>([]);
+  const logRef = React.useRef<HTMLDivElement>(null);
 
   React.useEffect(() => {
-    if (metrics) {
-      setHealthHistory((h) => [...h, metrics.health].slice(-120));
-    }
+    if (metrics) setHealthHistory((h) => [...h, metrics.health].slice(-120));
   }, [metrics]);
 
+  // Stream panels are useless if they don't follow the tail.
+  React.useEffect(() => {
+    const el = logRef.current;
+    if (el) el.scrollTop = el.scrollHeight;
+  }, [logLines]);
+
   const nodeEntries = Object.entries(nodeStatuses);
+  const health = metrics?.health ?? 0;
+  const leaderCount = nodeEntries.filter(([, n]) => n.role === 'leader').length;
+  const maxTerm = nodeEntries.reduce((m, [, n]) => Math.max(m, n.term), 0);
 
   return (
-    <div className="monitor-page">
-      <h1 className="page-title">Monitor</h1>
+    <div>
+      <div className="page-head">
+        <div>
+          <h1 className="page-title">Monitor</h1>
+          <span className={`status-strip${status === 'failed' ? ' err' : status === 'passed' ? ' ok' : ''}`}>
+            Status: {(status ?? 'idle').toUpperCase()} // Cluster_ID: {runId ? runId.slice(0, 12) : '—'}
+          </span>
+        </div>
+        <div className="clock">{metrics ? `#${metrics.step.toLocaleString()}` : '#0'}</div>
+      </div>
 
       {!runId && (
-        <div className="empty-panel horizontal">
+        <div className="empty-panel horizontal" style={{ marginTop: 'var(--s6)' }}>
           <ServerIcon size={20} className="empty-panel-icon" />
-          <span>No active run. Start one from the Runner page to see it here live.</span>
+          <span>
+            No active run. Start one from the <Link to="/runner">Runner</Link> to see it here live.
+          </span>
         </div>
       )}
 
       {runId && (
         <>
-          <div className="monitor-cards">
-            <div className="monitor-card">
-              <span className="k">Status</span>
-              <span className={`v pill ${status === 'failed' ? 'tripped' : status === 'passed' ? 'ok' : 'neutral'}`}>{status}</span>
-            </div>
-            <div className="monitor-card">
-              <span className="k">Step</span>
-              <span className="v mono">{metrics?.step.toLocaleString() ?? '—'}</span>
-            </div>
-            <div className="monitor-card">
-              <span className="k">Health</span>
-              <span className="v mono">{metrics ? `${metrics.health.toFixed(1)}%` : '—'}</span>
-            </div>
-            <div className="monitor-card">
-              <span className="k">Violations</span>
-              <span className={`v mono ${violationCount > 0 ? 'bad' : ''}`}>{violationCount}</span>
-            </div>
-          </div>
+          <div className="monitor-grid">
+            <div className="stat-stack">
+              <div className="stat-block ink">
+                <div className="stat-block-k">
+                  <ActivityIcon size={15} /> Consistency Score
+                </div>
+                <div className="stat-block-v">
+                  {health.toFixed(1)}<small>%</small>
+                </div>
+                <div className="stat-block-rule" />
+              </div>
 
-          <div className="monitor-panel">
-            <div className="panel-title">Network Topology</div>
-            <NetworkTopology3D nodeStatuses={nodeStatuses} />
-          </div>
+              <div className="stat-block blue">
+                <div className="stat-block-k">
+                  <ServerIcon size={15} /> Active Nodes
+                </div>
+                <div className="stat-block-v">{nodeEntries.length}</div>
+                <div className="stat-block-sub">
+                  {leaderCount === 1 ? '1 leader elected' : `${leaderCount} leaders · term ${maxTerm}`}
+                </div>
+              </div>
 
-          <div className="monitor-panel">
-            <div className="panel-title">Consistency Health</div>
-            <Sparkline values={healthHistory} />
-          </div>
+              <div className={`stat-block ${violationCount > 0 ? 'red' : 'yellow'}`}>
+                <div className="stat-block-k">
+                  <AlertIcon size={15} /> Invariant Violations
+                </div>
+                <div className="stat-block-v">{violationCount}</div>
+                <div className="stat-block-sub">{violationCount > 0 ? 'Safety breached' : 'All checks holding'}</div>
+              </div>
+            </div>
 
-          <div className="monitor-panel">
-            <div className="panel-title">Active Nodes</div>
-            <table className="monitor-node-table">
-              <thead>
-                <tr><th>Node</th><th>Role</th><th>Term</th></tr>
-              </thead>
-              <tbody>
-                {nodeEntries.map(([id, ns]) => (
-                  <tr key={id}>
-                    <td className="mono">{id}</td>
-                    <td><span className={`pill ${roleClass[ns.role]}`}>{ns.role}</span></td>
-                    <td className="mono">{ns.term}</td>
-                  </tr>
+            <section className="card topology-panel">
+              <div className="card-head">
+                <span>Network Topology</span>
+                <span className="topology-dots" aria-hidden="true"><i /><i /><i /></span>
+              </div>
+              <div className="card-body">
+                <NetworkTopology3D nodeStatuses={nodeStatuses} />
+              </div>
+            </section>
+
+            <section className="log-stream">
+              <div className="log-stream-head">
+                <LayersIcon size={16} /> System Log Stream
+              </div>
+              <div className="log-stream-body" ref={logRef}>
+                {logLines.length === 0 && <div className="log-stream-empty">Awaiting first batch…</div>}
+                {logLines.slice(-200).map((line, i) => (
+                  <div key={i} className={`log-stream-line ${severityOf(line)}`}>{line}</div>
                 ))}
-              </tbody>
-            </table>
+              </div>
+            </section>
+          </div>
+
+          <div className="monitor-row">
+            <section className="card">
+              <div className="card-head">Term Distribution</div>
+              <div className="card-body">
+                <div className="bar-chart">
+                  {nodeEntries.map(([id, ns]) => (
+                    <div className="bar-col" key={id}>
+                      <div
+                        className={`bar ${ns.role === 'leader' ? 'yellow' : ns.role === 'candidate' ? 'red' : 'blue'}`}
+                        style={{ height: `${maxTerm ? Math.max(6, (ns.term / maxTerm) * 100) : 6}%` }}
+                        title={`${id}: term ${ns.term} (${ns.role})`}
+                      />
+                      <div className="bar-label">{id}</div>
+                    </div>
+                  ))}
+                  {nodeEntries.length === 0 && <div className="log-stream-empty">No nodes reported yet.</div>}
+                </div>
+                <div className="chart-legend" style={{ marginTop: 'var(--s3)' }}>
+                  <span><i style={{ background: 'var(--yellow)' }} /> Leader</span>
+                  <span><i style={{ background: 'var(--red)' }} /> Candidate</span>
+                  <span><i style={{ background: 'var(--blue)' }} /> Follower</span>
+                </div>
+              </div>
+            </section>
+
+            <section className="card">
+              <div className="card-head">
+                <span>Simulation Health</span>
+                <span className="pill ok">Live</span>
+              </div>
+              <div className="card-body">
+                <div className="meter-row">
+                  <div className="meter-head">
+                    <span>Consistency</span>
+                    <b>{health.toFixed(1)}%</b>
+                  </div>
+                  <div
+                    className="meter-track"
+                    role="meter"
+                    aria-label="Consistency"
+                    aria-valuenow={Math.round(health)}
+                    aria-valuemin={0}
+                    aria-valuemax={100}
+                  >
+                    <div className={`meter-fill ${health >= 80 ? 'blue' : 'red'}`} style={{ width: `${Math.min(100, health)}%` }} />
+                  </div>
+                </div>
+                <div className="meter-row">
+                  <div className="meter-head">
+                    <span>Quorum</span>
+                    <b>{nodeEntries.length ? `${leaderCount}/${nodeEntries.length}` : '—'}</b>
+                  </div>
+                  <div className="meter-track">
+                    <div
+                      className={`meter-fill ${leaderCount === 1 ? 'yellow' : 'red'}`}
+                      style={{ width: nodeEntries.length ? `${(leaderCount / nodeEntries.length) * 100}%` : '0%' }}
+                    />
+                  </div>
+                </div>
+                <div style={{ marginTop: 'var(--s4)' }}>
+                  <div className="meter-head"><span>Consistency Trend</span></div>
+                  <Sparkline values={healthHistory} />
+                </div>
+              </div>
+            </section>
+
+            <section className="card">
+              <div className="card-head">Node Roster</div>
+              <div className="card-body">
+                <table className="monitor-node-table">
+                  <thead>
+                    <tr><th>Node</th><th>Role</th><th>Term</th></tr>
+                  </thead>
+                  <tbody>
+                    {nodeEntries.map(([id, ns]) => (
+                      <tr key={id}>
+                        <td className="mono">{id}</td>
+                        <td><span className={`pill ${roleClass[ns.role] ?? 'role-unknown'}`}>{ns.role}</span></td>
+                        <td className="mono">{ns.term}</td>
+                      </tr>
+                    ))}
+                    {nodeEntries.length === 0 && (
+                      <tr><td colSpan={3} className="mono dim">No nodes reported yet.</td></tr>
+                    )}
+                  </tbody>
+                </table>
+              </div>
+            </section>
           </div>
         </>
       )}

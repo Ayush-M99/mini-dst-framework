@@ -113,6 +113,59 @@ export const ClockIcon: React.FC<IconProps> = ({ size = 14, strokeWidth = 1.6, c
   </svg>
 );
 
+export const StopIcon: React.FC<IconProps> = ({ size = 16, className }) => (
+  <svg {...base(size)} className={className} aria-hidden="true">
+    <rect x="6" y="6" width="12" height="12" fill="currentColor" />
+  </svg>
+);
+
+export const SettingsIcon: React.FC<IconProps> = ({ size = 18, strokeWidth = 1.7, className }) => (
+  <svg {...base(size)} className={className} aria-hidden="true">
+    <circle cx="12" cy="12" r="3.2" stroke="currentColor" strokeWidth={strokeWidth} />
+    <path
+      d="M12 2.8v2.4M12 18.8v2.4M21.2 12h-2.4M5.2 12H2.8M18.5 5.5l-1.7 1.7M7.2 16.8l-1.7 1.7M18.5 18.5l-1.7-1.7M7.2 7.2 5.5 5.5"
+      stroke="currentColor"
+      strokeWidth={strokeWidth}
+      strokeLinecap="round"
+    />
+  </svg>
+);
+
+export const TerminalIcon: React.FC<IconProps> = ({ size = 18, strokeWidth = 1.7, className }) => (
+  <svg {...base(size)} className={className} aria-hidden="true">
+    <rect x="3" y="4.5" width="18" height="15" stroke="currentColor" strokeWidth={strokeWidth} />
+    <path d="m7.5 9.5 3 2.5-3 2.5M13 15h4" stroke="currentColor" strokeWidth={strokeWidth} strokeLinecap="round" strokeLinejoin="round" />
+  </svg>
+);
+
+export const HelpIcon: React.FC<IconProps> = ({ size = 18, strokeWidth = 1.7, className }) => (
+  <svg {...base(size)} className={className} aria-hidden="true">
+    <circle cx="12" cy="12" r="8.6" stroke="currentColor" strokeWidth={strokeWidth} />
+    <path d="M9.7 9.4a2.4 2.4 0 1 1 3.1 2.3c-.6.2-.9.7-.9 1.3v.5" stroke="currentColor" strokeWidth={strokeWidth} strokeLinecap="round" />
+    <circle cx="12" cy="16.4" r="1" fill="currentColor" />
+  </svg>
+);
+
+export const DocIcon: React.FC<IconProps> = ({ size = 14, strokeWidth = 1.6, className }) => (
+  <svg {...base(size)} className={className} aria-hidden="true">
+    <path d="M6 3h7l5 5v13H6V3z" stroke="currentColor" strokeWidth={strokeWidth} strokeLinejoin="round" />
+    <path d="M13 3v5h5M9 13h6M9 16.5h6" stroke="currentColor" strokeWidth={strokeWidth} strokeLinecap="round" strokeLinejoin="round" />
+  </svg>
+);
+
+export const SearchIcon: React.FC<IconProps> = ({ size = 16, strokeWidth = 2, className }) => (
+  <svg {...base(size)} className={className} aria-hidden="true">
+    <circle cx="10.5" cy="10.5" r="6.5" stroke="currentColor" strokeWidth={strokeWidth} />
+    <path d="m15.5 15.5 4 4" stroke="currentColor" strokeWidth={strokeWidth} strokeLinecap="round" />
+  </svg>
+);
+
+export const CloseIcon: React.FC<IconProps> = ({ size = 16, strokeWidth = 2.2, className }) => (
+  <svg {...base(size)} className={className} aria-hidden="true">
+    <path d="m6 6 12 12M18 6 6 18" stroke="currentColor" strokeWidth={strokeWidth} strokeLinecap="round" />
+  </svg>
+);
+
 export const CursorClickIcon: React.FC<IconProps> = ({ size = 32, strokeWidth = 1.4, className }) => (
   <svg {...base(size)} className={className} aria-hidden="true">
     <path d="M6 4l4 15 2.4-5.6L18 11 6 4z" fill="currentColor" fillOpacity="0.12" stroke="currentColor" strokeWidth={strokeWidth} strokeLinejoin="round" />
