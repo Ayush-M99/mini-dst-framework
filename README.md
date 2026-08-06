@@ -111,24 +111,56 @@ Seed → DeterministicRNG (splitmix64 → xoshiro256++)
 - **Go 1.22+** — `go version`
 - **Node.js 20+** — `node --version` (only needed to rebuild the UI)
 
-### The one command that gets you everything
+### Easiest: build the app once, then double-click it
 
-The web UI is compiled into the Go binary, so a single process serves both
-the API and the interface. Nothing else has to be running.
+```powershell
+.uild.ps1
+```
+
+That builds the web UI, runs the Go checks, and produces a single
+self-contained **`mini-dst.exe`** (~19 MB) with the engine, the API and the
+whole interface inside it.
+
+Then just **double-click `mini-dst.exe`**. It picks a free port, opens your
+browser, and prints where it put the traces:
+
+```
+──────────────────────────────────────────────────────────
+  MINI-DST — deterministic simulation testing
+──────────────────────────────────────────────────────────
+  Open:     http://localhost:8080
+  Traces:   D:\Mini-DST	races
+
+  Press Ctrl+C to stop (or just close this window).
+──────────────────────────────────────────────────────────
+```
+
+Click **START SIM** (or go to `/runner`), press **START_SIM**, and a real
+simulation begins streaming.
+
+The exe needs nothing installed — no Node, no Go, no separate frontend
+server. Copy it anywhere and it works; it keeps its `traces/` folder beside
+itself.
+
+| Flag | Default | Meaning |
+|------|---------|---------|
+| `--port` | `0` | `0` picks the first free port from 8080 upward |
+| `--traces-dir` | `traces` beside the exe | Where run traces are stored |
+| `--open` | `true` | Open a browser on startup (`--open=false` for headless) |
+
+### Alternative: run from source
+
+Useful when you are changing Go code and don't want to rebuild the exe.
 
 ```bash
-cd D:\Mini-DST
-
 # 1. Build the UI once (writes pkg/visualization/dist, which Go embeds)
 cd pkg/visualization && npm install && npm run build && cd ../..
 
-# 2. Start the server
+# 2. Start the scriptable server (fixed port, never opens a browser)
 go run ./cmd/server --port 8080 --traces-dir ./traces
 ```
 
-Open **<http://localhost:8080>**. You should see the MINI-DST landing page.
-Click **START SIM** (or go to `/runner`), press **START_SIM**, and a real
-simulation begins streaming.
+Open **<http://localhost:8080>**.
 
 > If you change frontend code you must re-run `npm run build` before
 > restarting the server — Go embeds `dist/` at compile time, so the binary
@@ -633,7 +665,9 @@ cd pkg/visualization && npx playwright test
 | `npm install` fails on peer deps | Pre-existing `vite` / `@vitejs/plugin-react` version mismatch | `npm install --legacy-peer-deps` |
 | Monitor says "No active run" after a page reload | The live stream lives in browser memory; a hard reload drops it | Start a new run, or open the finished one from History |
 | History is empty | `--traces-dir` points somewhere with no runs in it | Check the flag; the server prints the directory it is using on startup |
-| Port already in use | A previous server is still running | Pick another `--port`, or stop the old process |
+| Port already in use | A previous server is still running | `mini-dst.exe` skips to the next free port automatically; for `cmd/server` pick another `--port` |
+| The app shows an old version of the UI | Go embedded a cached `dist` | `.uild.ps1` detects this and clears the build cache automatically; if building by hand, run `go clean -cache` |
+| Browser shows a different app on that port | Something else was already serving it | `mini-dst.exe` now probes the port first and moves on; check the URL in its banner |
 | Colours look inverted or washed out | A dark-mode browser extension is repainting the page | Disable it for localhost; the app has its own theme toggle in the top right |
 | The 3D topology is blank | WebGL is unavailable or blocklisted | The rest of the page still works; check `chrome://gpu` |
 

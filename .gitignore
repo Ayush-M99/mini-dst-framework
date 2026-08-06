@@ -18,3 +18,7 @@ Thumbs.db
 run_traces/
 traces/
 *.zip
+
+# Built application (produced by build.ps1)
+mini-dst.exe
+traces/

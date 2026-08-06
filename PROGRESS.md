@@ -80,6 +80,7 @@
 | 2026-08-06 (audit) | Rewrote README run instructions for the embedded-server workflow; added Verifying-the-install, Troubleshooting and Known-limitations sections. Full backend audit after the frontend work: sim core still has zero goroutines/`time.Now`/`math/rand`, `RunReplay` has no live-run coupling, and **a run started from the web UI produces a byte-identical trace to the CLI for the same seed**. Added the export's landing motion (custom cursor, scroll reveals, magnetic hover, split-text) that the first landing pass omitted. | Playwright E2E; the liveness-violation gap remains the top open item |
 | 2026-08-06 (legibility) | Made a live run *readable*: rewrote `formatLogLine` so every event names the actual message, direction, term and outcome (594 events now yield 594 distinct lines, previously ~5 repeated strings); streamed in-flight messages to the browser and animated them as packets on the 3D topology; labelled the nodes and added a role/packet legend; made the three.js scene theme-aware; added reattach-to-running-run after a reload; replaced the landing concept plate with a scripted Raft illustration. | Playwright E2E; liveness-violation gap still open |
 | 2026-08-06 (truthfulness) | Fixed the counters themselves. The live event tally counted delivered events, not executed ones, under-reporting a fast run by ~33%; `done` could be dropped, freezing progress short of 100%; pause/resume never updated client status; traces without metadata rendered SEED 0 / NODES 0. Added `Recorder.ExecutedCount()`/`ViolationCount()` atomics, `broadcastFinal`, state snapshots, store-owned lifecycle actions, and honest unknowns. Removed a duplicate control and a fictional operator persona. | Playwright E2E; liveness-violation gap still open |
+| 2026-08-07 | Single double-clickable `mini-dst.exe` (`cmd/mini-dst`): auto free port, traces beside the executable, opens a browser, graceful Ctrl+C shutdown, clear failure if the UI was never embedded. `build.ps1` builds UI + Go and verifies the embedded bundle hash matches disk. Extracted the SPA fallback into `api.SPAHandler` with tests. Fixed a port-shadowing bug found while verifying. | Playwright E2E; liveness-violation gap still open |
 
 **2026-07-29 session — what was actually wrong, and what's fixed:**
 
@@ -468,6 +469,55 @@ race-free by construction, but that is an argument, not a test run.
 `docs/UI-RUBRIC.md` gained a section H (honesty of displayed data) with
 binary checks for every bug above, plus five new entries in its failure-mode
 list.
+
+---
+
+### 2026-08-07 — one double-clickable executable
+
+Goal: no terminal. `.uild.ps1` produces a single self-contained
+`mini-dst.exe` (~19 MB) holding the simulation engine, the REST/WebSocket
+API and the whole web UI.
+
+`cmd/mini-dst` is a separate entry point from `cmd/server` rather than a flag
+on it, because the two have genuinely different defaults. `cmd/server` stays
+scriptable and boring: fixed port, no browser, binds all interfaces.
+`cmd/mini-dst` is for a human with a mouse — it picks the first free port
+from 8080, resolves its `traces/` directory beside the executable (a
+double-clicked program inherits an arbitrary working directory), opens a
+browser, shuts down cleanly on Ctrl+C, and keeps the console open on failure
+so the error is readable instead of flashing past.
+
+The SPA fallback was duplicated across both binaries, so it moved to
+`api.SPAHandler` and gained tests: deep links fall back to the shell, real
+assets are served, missing files with an extension still 404 rather than
+silently returning HTML, the shell is never cached, and traversal cannot
+escape the embedded filesystem.
+
+**Two real bugs found while verifying, both worth recording.**
+
+1. *Port shadowing.* The launcher binds `127.0.0.1` deliberately — this tool
+   has no auth and should not be reachable from the LAN. But on Windows a
+   `127.0.0.1:8080` bind SUCCEEDS even when another process already holds
+   `0.0.0.0:8080`. The app would start "successfully" while the browser was
+   served by the other process. `listen` now probes the port with a short
+   dial before claiming it. Verified by leaving a `cmd/server` on 8080 and
+   confirming the exe moves to 8081 instead of shadowing it.
+2. *An apparently stale embed.* Investigation initially pointed at Go's
+   build cache serving an old `dist`. It was actually bug 1 — a leftover test
+   server answering on the same port. The embed was correct the whole time.
+   Worth recording because the symptom (app behaving like an older version)
+   is indistinguishable from a genuine stale embed, and I nearly "fixed" the
+   wrong thing. `build.ps1` still verifies the embedded bundle hash against
+   `dist/index.html` and clears the build cache if they disagree, because a
+   genuine stale embed is a real hazard and the check is cheap.
+
+Verified with the real executable: banner correct, all five routes 200,
+`/nope.js` 404, embedded bundle hash matches disk, a simulation started
+through it produced 8,000 events matching the trace on disk, progress
+reaches 100% on a run that halted early at 7,376 of 40,000, and a second
+launch lands on 8081 rather than failing.
+
+`mini-dst.exe` and `traces/` are gitignored — build artifacts, not source.
 
 ---
 
