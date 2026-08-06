@@ -77,8 +77,42 @@
   src: url('/fonts/jetbrains-mono-700.ttf') format('truetype');
 }
 
+/* ---------------------------------------------------------------------------
+   THE THEME AXIS
+
+   Three token families, and the split between them is the whole reason dark
+   mode works without a second stylesheet:
+
+   1. FIXED — brand accents and the foreground that sits on them. Identical
+      in both themes. Yellow is the leader, red is a violation, blue is a
+      follower; that mapping is data, not decoration, so it must not drift
+      when the surface flips.
+   2. THEMED — the surface ramp and the ink that structures it. These are the
+      only values re-bound under [data-theme='dark'].
+   3. DERIVED — shadows and rings built from the above; they follow for free.
+
+   `--ink` means "structure and foreground", not "black", and `--paper` means
+   "page", not "white". Under the dark theme they swap roles rather than
+   inverting individually, which is why a panel that was deliberately
+   inverted in light (the log stream, the console) stays deliberately
+   inverted in dark instead of double-inverting into invisibility.
+   --------------------------------------------------------------------------- */
+
 :root {
-  /* --- Surfaces (warm paper) --- */
+  /* --- FIXED: brand accents, never themed --- */
+  --yellow: #ffcc00;           /* primary-fixed — highlight, active, leader */
+  --yellow-dim: #e6b800;
+  --red: #e63b2e;              /* secondary — destructive, alert, candidate */
+  --blue: #0055ff;             /* tertiary — link, interactive, follower */
+  /* Foreground for text sitting ON a saturated accent. Stays literally white
+     in both themes — it is not a surface and must never be re-bound. */
+  --on-accent: #ffffff;
+  /* Foreground for text on a YELLOW fill. Yellow is light in both themes, so
+     this is dark in both themes — pinning it is what stops dark mode from
+     rendering light labels on a yellow button. */
+  --on-yellow: #1a1a1a;
+
+  /* --- THEMED: light (default) --- */
   --paper: #f5f0e8;            /* background / surface */
   --paper-bright: #faf7f2;     /* surface-bright */
   --paper-low: #f2ede5;        /* surface-container-low */
@@ -86,20 +120,73 @@
   --paper-high: #e8e3da;       /* surface-container-high / variant */
   --paper-top: #e2ddd4;        /* surface-container-highest */
   --paper-dim: #d6d1c9;        /* surface-dim */
-  --white: #ffffff;            /* surface-container-lowest */
+  --surface-0: #ffffff;        /* surface-container-lowest — inputs, tables */
 
-  /* --- Ink + accents (limited palette: ink + one accent per section) --- */
-  --ink: #1a1a1a;              /* primary / outline / on-surface */
+  --ink: #1a1a1a;              /* structure: borders, text, inverted fills */
   --ink-soft: #4a4a4a;         /* on-surface-variant */
   --line: #d0cbc3;             /* outline-variant */
-  --yellow: #ffcc00;           /* primary-fixed — highlight, active state */
-  --yellow-dim: #e6b800;
-  --red: #e63b2e;              /* secondary — destructive, alerts */
-  --red-deep: #cc0000;         /* error */
-  --blue: #0055ff;             /* tertiary — links, interactive */
-  --blue-pale: #d6e3ff;
-  --red-pale: #ffdad6;
 
+  --red-deep: #cc0000;         /* error text on a paper surface */
+  --blue-pale: #d6e3ff;        /* diff: changed */
+  --red-pale: #ffdad6;         /* diff: removed, tripped row */
+  --diff-added: rgba(255, 204, 0, 0.3);
+
+  /* Console text, lifted to clear AA on the inverted surface. */
+  --blue-text: #0055ff;
+
+  /* A terminal is dark in every theme. Letting these swap would turn the
+     log panes into blinding white slabs in dark mode — the single worst
+     thing a dark theme can do. */
+  --term-bg: #1a1a1a;
+  --term-fg: #f5f0e8;
+  /* The landing CTA is a fixed ink slab in both themes (the shader behind it
+     is dark), so it needs its own non-themed pair rather than raw literals. */
+  --cta-bg: #1a1a1a;
+  --cta-fg: #f5f0e8;
+  --console-err: #ff6b5e;
+  --console-net: #6f9bff;
+  --console-dim: #9a958d;
+
+  color-scheme: light;
+}
+
+/* Warm dark, not neutral: the accents are warm, so the neutrals are tinted
+   toward them. Never #000 as a page and never #fff as text — per the
+   design-craft floor, surfaces sit at #12–#2a and text at ~92% rather than
+   pure white, which would buzz against the saturated accents. */
+:root[data-theme='dark'] {
+  --paper: #14130f;
+  --paper-bright: #1b1a16;
+  --paper-low: #1f1e19;
+  --paper-mid: #24231d;
+  --paper-high: #2b2922;
+  --paper-top: #333026;
+  --paper-dim: #3d3a30;
+  --surface-0: #0e0d0b;
+
+  --ink: #f2ede3;
+  --ink-soft: #a8a294;
+  --line: #4a463b;
+
+  --red-deep: #ff7a6d;         /* #cc0000 fails AA on #14130f */
+  --blue-pale: #16305e;
+  --red-pale: #4a1f1a;
+  --diff-added: rgba(255, 204, 0, 0.22);
+
+  --blue-text: #7ea6ff;
+
+  --term-bg: #0b0a08;
+  --term-fg: #e8e3d8;
+  --cta-bg: #1a1a1a;
+  --cta-fg: #f5f0e8;
+  --console-err: #ff6b5e;
+  --console-net: #7ea6ff;
+  --console-dim: #8a8579;
+
+  color-scheme: dark;
+}
+
+:root {
   /* --- Type --- */
   --font-display: 'Space Grotesk', 'Inter', system-ui, sans-serif;
   --font-body: 'Inter', system-ui, -apple-system, sans-serif;
@@ -139,7 +226,7 @@ h1, h2, h3, h4 {
   margin: 0;
 }
 
-a { color: var(--blue); text-decoration: none; }
+a { color: var(--blue-text); text-decoration: none; }
 a:hover { text-decoration: underline; text-decoration-thickness: 2px; text-underline-offset: 3px; }
 
 .mono { font-family: var(--font-mono); font-variant-ligatures: none; }
@@ -156,7 +243,7 @@ a:hover { text-decoration: underline; text-decoration-thickness: 2px; text-under
 .transport-btn.blue:focus-visible,
 .side-rail-item.active:focus-visible { outline-color: var(--ink); }
 
-::selection { background: var(--yellow); color: var(--ink); }
+::selection { background: var(--yellow); color: var(--on-yellow); }
 
 /* ---------------------------------------------------------------------------
    Primitives
@@ -196,12 +283,12 @@ a:hover { text-decoration: underline; text-decoration-thickness: 2px; text-under
 .btn:active:not(:disabled) { transform: translate(2px, 2px); box-shadow: var(--sh-sm); }
 .btn:disabled { opacity: 0.4; cursor: not-allowed; box-shadow: none; transform: none; }
 
-.btn-yellow { background: var(--yellow); }
-.btn-yellow:hover:not(:disabled) { background: var(--ink); color: var(--yellow); }
-.btn-red    { background: var(--red); color: var(--white); }
+.btn-yellow { background: var(--yellow); color: var(--on-yellow); }
+.btn-yellow:hover:not(:disabled) { background: var(--ink); color: var(--paper); }
+.btn-red    { background: var(--red); color: var(--on-accent); }
 .btn-red:hover:not(:disabled) { background: var(--ink); color: var(--red); }
-.btn-blue   { background: var(--blue); color: var(--white); }
-.btn-blue:hover:not(:disabled) { background: var(--ink); color: var(--blue); }
+.btn-blue   { background: var(--blue); color: var(--on-accent); }
+.btn-blue:hover:not(:disabled) { background: var(--ink); color: var(--blue-text); }
 .btn-ink    { background: var(--ink); color: var(--paper); }
 .btn-ink:hover:not(:disabled) { background: var(--paper-bright); color: var(--ink); }
 
@@ -224,7 +311,7 @@ a:hover { text-decoration: underline; text-decoration-thickness: 2px; text-under
 }
 .icon-btn:hover:not(:disabled) { background: var(--ink); color: var(--paper); text-decoration: none; }
 .icon-btn:active:not(:disabled) { transform: translate(1px, 1px); }
-.icon-btn.primary { background: var(--yellow); }
+.icon-btn.primary { background: var(--yellow); color: var(--on-yellow); }
 .icon-btn.primary:hover:not(:disabled) { background: var(--ink); color: var(--yellow); }
 .icon-btn:disabled { opacity: 0.4; cursor: not-allowed; }
 
@@ -290,19 +377,19 @@ a:hover { text-decoration: underline; text-decoration-thickness: 2px; text-under
   text-transform: uppercase;
   white-space: nowrap;
 }
-.pill.ok { background: var(--yellow); }
-.pill.tripped { background: var(--red); color: var(--white); }
+.pill.ok { background: var(--yellow); color: var(--on-yellow); }
+.pill.tripped { background: var(--red); color: var(--on-accent); }
 .pill.neutral { background: var(--paper-top); }
-.pill.info { background: var(--blue); color: var(--white); }
+.pill.info { background: var(--blue); color: var(--on-accent); }
 .pill-dot { width: 7px; height: 7px; background: currentColor; flex: none; }
 
 /* One role→colour mapping, shared by the roster pills, the term chart
    legend and the 3D topology. leader = yellow, candidate = red,
    follower = blue. Diverging here makes the same cluster look like two
    different clusters depending on which panel you read. */
-.pill.role-leader { background: var(--yellow); }
-.pill.role-candidate { background: var(--red); color: var(--white); }
-.pill.role-follower { background: var(--blue); color: var(--white); }
+.pill.role-leader { background: var(--yellow); color: var(--on-yellow); }
+.pill.role-candidate { background: var(--red); color: var(--on-accent); }
+.pill.role-follower { background: var(--blue); color: var(--on-accent); }
 .pill.role-unknown { background: var(--paper-dim); }
 
 /* Inputs: hard edges, ink border, no rounding */
@@ -312,7 +399,7 @@ input[type='text'], input[type='number'], input:not([type]), select {
   padding: 0 var(--s3);
   border: 2px solid var(--ink);
   border-radius: 0;
-  background: var(--white);
+  background: var(--surface-0);
   color: var(--ink);
   font-family: var(--font-mono);
   font-size: 13px;
@@ -385,7 +472,7 @@ input[type='checkbox'] {
   padding: 2px var(--s2);
   border: 2px solid var(--ink);
   background: var(--yellow);
-  color: var(--ink);
+  color: var(--on-yellow);
   font-family: var(--font-display);
   font-size: 24px;
   font-weight: 700;
@@ -425,8 +512,8 @@ input[type='checkbox'] {
   text-transform: uppercase;
   white-space: nowrap;
 }
-.top-chip.live { background: var(--yellow); }
-.top-chip.err { background: var(--red); color: var(--white); }
+.top-chip.live { background: var(--yellow); color: var(--on-yellow); }
+.top-chip.err { background: var(--red); color: var(--on-accent); }
 
 .side-rail {
   grid-area: rail;
@@ -476,6 +563,7 @@ input[type='checkbox'] {
 .side-rail-item:hover { background: var(--paper-top); text-decoration: none; }
 .side-rail-item.active {
   background: var(--yellow);
+  color: var(--on-yellow);
   border-color: var(--ink);
   box-shadow: var(--sh);
 }
@@ -499,7 +587,7 @@ input[type='checkbox'] {
   text-transform: uppercase;
   color: var(--ink);
 }
-.side-rail-link:hover { color: var(--blue); text-decoration: none; }
+.side-rail-link:hover { color: var(--blue-text); text-decoration: none; }
 
 .shell-main {
   grid-area: main;
@@ -555,15 +643,15 @@ input[type='checkbox'] {
   margin-top: var(--s3);
   padding: 4px var(--s3);
   background: var(--blue);
-  color: var(--white);
+  color: var(--on-accent);
   font-family: var(--font-mono);
   font-size: 13px;
   font-weight: 700;
   letter-spacing: 0.02em;
   text-transform: uppercase;
 }
-.status-strip.ok { background: var(--yellow); color: var(--ink); }
-.status-strip.err { background: var(--red); color: var(--white); }
+.status-strip.ok { background: var(--yellow); color: var(--on-yellow); }
+.status-strip.err { background: var(--red); color: var(--on-accent); }
 
 .clock {
   font-family: var(--font-display);
@@ -592,7 +680,7 @@ input[type='checkbox'] {
   padding: var(--s3);
   border: 2px solid var(--ink);
   background: var(--red);
-  color: var(--white);
+  color: var(--on-accent);
   font-family: var(--font-mono);
   font-size: 12px;
   font-weight: 700;
@@ -630,9 +718,9 @@ input[type='checkbox'] {
   background: var(--paper-bright);
 }
 .stat-block.ink    { background: var(--ink);    color: var(--paper); }
-.stat-block.blue   { background: var(--blue);   color: var(--white); }
-.stat-block.red    { background: var(--red);    color: var(--white); }
-.stat-block.yellow { background: var(--yellow); color: var(--ink); }
+.stat-block.blue   { background: var(--blue);   color: var(--on-accent); }
+.stat-block.red    { background: var(--red);    color: var(--on-accent); }
+.stat-block.yellow { background: var(--yellow); color: var(--on-yellow); }
 
 .stat-block-k {
   display: flex;
@@ -678,14 +766,14 @@ input[type='checkbox'] {
   height: 420px;
   background:
     radial-gradient(circle, var(--line) 1px, transparent 1px) 0 0 / 22px 22px,
-    var(--white);
+    var(--surface-0);
   border: 2px solid var(--ink);
 }
 
 /* Log stream — the one deliberately dark surface, matching the mockup's
    inverted terminal panel. */
 .log-stream {
-  background: var(--ink);
+  background: var(--term-bg);
   border: 2px solid var(--ink);
   box-shadow: var(--sh);
   display: flex;
@@ -695,7 +783,7 @@ input[type='checkbox'] {
 .log-stream-head {
   display: flex; align-items: center; gap: var(--s2);
   padding: var(--s3) var(--s4);
-  color: var(--paper);
+  color: var(--term-fg);
   font-family: var(--font-display);
   font-size: 15px;
   font-weight: 700;
@@ -721,7 +809,7 @@ input[type='checkbox'] {
 }
 .log-stream-line.err  { border-left-color: var(--red);  color: var(--red-deep); font-weight: 700; }
 .log-stream-line.warn { border-left-color: var(--yellow-dim); font-weight: 600; }
-.log-stream-line.net  { border-left-color: var(--blue); color: var(--blue); }
+.log-stream-line.net  { border-left-color: var(--blue-text); color: var(--blue-text); }
 .log-stream-empty { color: var(--ink-soft); }
 
 /* Bar chart (traffic distribution / comparative metrics) */
@@ -733,7 +821,7 @@ input[type='checkbox'] {
   padding: var(--s3);
   background:
     radial-gradient(circle, var(--line) 1px, transparent 1px) 0 0 / 20px 20px,
-    var(--white);
+    var(--surface-0);
   border: 2px solid var(--ink);
   overflow-x: auto;
   justify-content: flex-start;
@@ -778,7 +866,7 @@ input[type='checkbox'] {
   margin-bottom: 6px;
 }
 .meter-head b { font-family: var(--font-display); font-size: 17px; letter-spacing: -0.02em; font-variant-numeric: tabular-nums; }
-.meter-track { height: 14px; background: var(--white); border: 2px solid var(--ink); }
+.meter-track { height: 14px; background: var(--surface-0); border: 2px solid var(--ink); }
 .meter-fill { height: 100%; transition: width 220ms cubic-bezier(0.2, 0, 0, 1); }
 .meter-fill.blue { background: var(--blue); }
 .meter-fill.red { background: var(--red); }
@@ -836,9 +924,9 @@ input[type='checkbox'] {
   font-weight: 700;
   font-variant-numeric: tabular-nums;
 }
-.field-value.yellow { background: var(--yellow); }
-.field-value.red { background: var(--red); color: var(--white); }
-.field-value.blue { background: var(--blue); color: var(--white); }
+.field-value.yellow { background: var(--yellow); color: var(--on-yellow); }
+.field-value.red { background: var(--red); color: var(--on-accent); }
+.field-value.blue { background: var(--blue); color: var(--on-accent); }
 .field-scale {
   display: flex; justify-content: space-between;
   margin-top: 6px;
@@ -877,9 +965,9 @@ input[type='checkbox'] {
 .transport-btn:hover:not(:disabled) { background: var(--ink); color: var(--paper); }
 .transport-btn:active:not(:disabled) { transform: translate(2px, 2px); box-shadow: var(--sh-sm); }
 .transport-btn:disabled { opacity: 0.35; cursor: not-allowed; box-shadow: none; }
-.transport-btn.blue { background: var(--blue); color: var(--white); }
-.transport-btn.blue:hover:not(:disabled) { background: var(--ink); color: var(--blue); }
-.transport-btn.red { background: var(--red); color: var(--white); }
+.transport-btn.blue { background: var(--blue); color: var(--on-accent); }
+.transport-btn.blue:hover:not(:disabled) { background: var(--ink); color: var(--blue-text); }
+.transport-btn.red { background: var(--red); color: var(--on-accent); }
 .transport-btn.red:hover:not(:disabled) { background: var(--ink); color: var(--red); }
 
 /* Execution timeline — vertical rail with phase bars */
@@ -896,7 +984,7 @@ input[type='checkbox'] {
   text-transform: uppercase;
 }
 .exec-phase.done    { background: var(--ink); color: var(--paper); }
-.exec-phase.active  { background: var(--red); color: var(--white); }
+.exec-phase.active  { background: var(--red); color: var(--on-accent); }
 .exec-phase.pending { background: var(--paper-mid); color: var(--ink-soft); }
 .exec-phase-time { font-variant-numeric: tabular-nums; flex: none; margin-left: auto; }
 .exec-phase-name { overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
@@ -908,15 +996,15 @@ input[type='checkbox'] {
   box-shadow: var(--sh-sm);
   background: var(--paper-bright);
 }
-.kpi.yellow { background: var(--yellow); }
-.kpi.red { background: var(--red); color: var(--white); }
+.kpi.yellow { background: var(--yellow); color: var(--on-yellow); }
+.kpi.red { background: var(--red); color: var(--on-accent); }
 .kpi-k { font-family: var(--font-mono); font-size: 10px; font-weight: 700; letter-spacing: 0.08em; text-transform: uppercase; }
 .kpi-v { font-family: var(--font-display); font-size: 28px; font-weight: 700; letter-spacing: -0.04em; font-variant-numeric: tabular-nums; }
 
 /* REAL-TIME_OUTPUT console */
 .console {
   margin-top: var(--s6);
-  background: var(--ink);
+  background: var(--term-bg);
   border: 2px solid var(--ink);
   box-shadow: var(--sh);
 }
@@ -930,7 +1018,7 @@ input[type='checkbox'] {
   letter-spacing: -0.02em;
   text-transform: uppercase;
 }
-.console-legend { display: flex; gap: var(--s4); color: var(--paper); font-family: var(--font-mono); font-size: 10px; font-weight: 700; text-transform: uppercase; }
+.console-legend { display: flex; gap: var(--s4); color: var(--term-fg); font-family: var(--font-mono); font-size: 10px; font-weight: 700; text-transform: uppercase; }
 .console-legend span { display: flex; align-items: center; gap: 6px; }
 .console-legend i { width: 9px; height: 9px; border-radius: 999px; display: block; }
 .console-body {
@@ -940,13 +1028,13 @@ input[type='checkbox'] {
   font-family: var(--font-mono);
   font-size: 12px;
   line-height: 1.65;
-  color: var(--paper);
+  color: var(--term-fg);
 }
 .console-body div { word-break: break-word; }
-.console-line-err  { color: #ff6b5e; } /* red lifted for AA contrast on ink */
+.console-line-err  { color: var(--console-err); }
 .console-line-warn { color: var(--yellow); }
-.console-line-net  { color: #6f9bff; } /* blue lifted for AA contrast on ink */
-.console-empty { color: #9a958d; }
+.console-line-net  { color: var(--console-net); }
+.console-empty { color: var(--console-dim); }
 
 /* ---------------------------------------------------------------------------
    HISTORY
@@ -958,10 +1046,10 @@ input[type='checkbox'] {
   padding: var(--s3) var(--s4);
   border: 2px solid var(--ink);
   box-shadow: var(--sh);
-  background: var(--white);
+  background: var(--surface-0);
   text-align: center;
 }
-.history-stat.yellow { background: var(--yellow); }
+.history-stat.yellow { background: var(--yellow); color: var(--on-yellow); }
 .history-stat-k { font-family: var(--font-mono); font-size: 10px; font-weight: 700; letter-spacing: 0.09em; text-transform: uppercase; }
 .history-stat-v { font-family: var(--font-display); font-size: 38px; font-weight: 700; line-height: 1.05; letter-spacing: -0.04em; font-variant-numeric: tabular-nums; }
 
@@ -990,7 +1078,7 @@ input[type='checkbox'] {
 .run-card-row span:last-child { font-weight: 700; text-align: right; word-break: break-all; }
 
 .history-table-wrap { overflow-x: auto; }
-.history-table { width: 100%; border-collapse: collapse; background: var(--white); }
+.history-table { width: 100%; border-collapse: collapse; background: var(--surface-0); }
 .history-table th {
   padding: var(--s3);
   background: var(--paper-high);
@@ -1031,9 +1119,9 @@ input[type='checkbox'] {
   cursor: pointer;
   transition: background 140ms linear, color 140ms linear, box-shadow 140ms linear;
 }
-.filter-chip.err  { background: var(--red); color: var(--white); }
-.filter-chip.warn { background: var(--yellow); color: var(--ink); }
-.filter-chip.info { background: var(--blue); color: var(--white); }
+.filter-chip.err  { background: var(--red); color: var(--on-accent); }
+.filter-chip.warn { background: var(--yellow); color: var(--on-yellow); }
+.filter-chip.info { background: var(--blue); color: var(--on-accent); }
 .filter-chip[aria-pressed='false'] {
   background: var(--paper-top);
   color: var(--ink-soft);
@@ -1051,7 +1139,7 @@ input[type='checkbox'] {
 }
 @media (max-width: 1200px) { .logs-body { grid-template-columns: 1fr; } }
 
-.logs-table-wrap { border: 2px solid var(--ink); background: var(--white); overflow: auto; max-height: 60vh; }
+.logs-table-wrap { border: 2px solid var(--ink); background: var(--surface-0); overflow: auto; max-height: 60vh; }
 .logs-table { width: 100%; border-collapse: collapse; }
 .logs-table th {
   /* Collapsed borders don't travel with a sticky cell in Chrome — the
@@ -1074,11 +1162,15 @@ input[type='checkbox'] {
 .logs-table td { padding: var(--s2) var(--s3); border: 2px solid var(--ink); font-size: 12px; vertical-align: top; }
 .logs-table tbody tr { cursor: pointer; }
 .logs-table tbody tr:hover { background: var(--paper-low); }
-.logs-table tbody tr.selected { background: var(--yellow); }
+.logs-table tbody tr.selected { background: var(--yellow); color: var(--on-yellow); }
+/* Cell-level colours (the red/blue source column) have to be overridden
+   too — inheriting on the <tr> alone leaves them unreadable on yellow. */
+.logs-table tbody tr.selected td,
+.logs-table tbody tr.selected .logs-src { color: var(--on-yellow); }
 .logs-table tbody tr.violated td:first-child { box-shadow: inset 6px 0 0 0 var(--red); }
 .logs-src { font-family: var(--font-mono); font-size: 12px; font-weight: 700; white-space: nowrap; }
 .logs-src.err { color: var(--red-deep); }
-.logs-src.info { color: var(--blue); }
+.logs-src.info { color: var(--blue-text); }
 .logs-msg { word-break: break-word; }
 
 .trace-details {
@@ -1102,9 +1194,9 @@ input[type='checkbox'] {
 }
 .trace-details-body { overflow-y: auto; padding: var(--s4); display: flex; flex-direction: column; gap: var(--s4); }
 
-.detail-block { border: 2px solid var(--ink); padding: var(--s3); background: var(--white); }
+.detail-block { border: 2px solid var(--ink); padding: var(--s3); background: var(--surface-0); }
 .detail-block.pink { background: var(--red-pale); }
-.detail-block.yellow { background: var(--yellow); }
+.detail-block.yellow { background: var(--yellow); color: var(--on-yellow); }
 .detail-block-k {
   font-family: var(--font-mono); font-size: 10px; font-weight: 700;
   letter-spacing: 0.09em; text-transform: uppercase; color: var(--ink-soft);
@@ -1116,9 +1208,9 @@ input[type='checkbox'] {
 .raw-dump {
   margin-top: var(--s3);
   padding: var(--s3);
-  background: var(--ink);
+  background: var(--term-bg);
   border: 2px solid var(--ink);
-  color: var(--paper);
+  color: var(--term-fg);
   font-family: var(--font-mono);
   font-size: 11px;
   line-height: 1.6;
@@ -1129,7 +1221,7 @@ input[type='checkbox'] {
   display: inline-block;
   padding: 1px var(--s2);
   background: var(--blue);
-  color: var(--white);
+  color: var(--on-accent);
   border: 2px solid var(--ink);
   font-family: var(--font-mono);
   font-size: 9px; font-weight: 700; letter-spacing: 0.08em; text-transform: uppercase;
@@ -1146,7 +1238,7 @@ input[type='checkbox'] {
 .brand h1 span { color: var(--ink-soft); }
 .header-meta { display: flex; flex-wrap: wrap; align-items: center; gap: var(--s2); font-size: 11px; font-weight: 700; text-transform: uppercase; }
 .header-meta-sep { color: var(--line); }
-.header-meta-badge { padding: 2px var(--s2); border: 2px solid var(--ink); background: var(--red); color: var(--white); }
+.header-meta-badge { padding: 2px var(--s2); border: 2px solid var(--ink); background: var(--red); color: var(--on-accent); }
 
 .empty-state {
   display: flex; flex-direction: column; align-items: center; justify-content: center; gap: var(--s3);
@@ -1157,7 +1249,7 @@ input[type='checkbox'] {
 }
 .empty-state h2 { font-size: 28px; text-transform: uppercase; }
 .empty-state p { max-width: 52ch; color: var(--ink-soft); }
-.empty-state code { background: var(--yellow); border: 1px solid var(--ink); padding: 0 4px; }
+.empty-state code { background: var(--yellow); color: var(--on-yellow); border: 1px solid var(--ink); padding: 0 4px; }
 .empty-state-icon { color: var(--ink); }
 
 .spinner {
@@ -1187,7 +1279,7 @@ input[type='checkbox'] {
   flex: 1;
   min-width: 220px;
   height: 40px;
-  background: var(--white);
+  background: var(--surface-0);
   border: 2px solid var(--ink);
   cursor: pointer;
 }
@@ -1221,7 +1313,7 @@ input[type='checkbox'] {
 }
 .panel-title .icon { flex: none; }
 .panel-title-meta { margin-left: auto; font-size: 11px; opacity: 0.85; }
-.panel-scroll { overflow: auto; min-height: 0; max-height: 420px; border: 2px solid var(--ink); background: var(--white); padding: var(--s3); }
+.panel-scroll { overflow: auto; min-height: 0; max-height: 420px; border: 2px solid var(--ink); background: var(--surface-0); padding: var(--s3); }
 
 .app-body { display: grid; grid-template-columns: 300px minmax(0, 1fr); gap: var(--s4); min-height: 0; }
 @media (max-width: 1100px) { .app-body { grid-template-columns: 1fr; } }
@@ -1229,21 +1321,21 @@ input[type='checkbox'] {
 .app-center-top { display: grid; grid-template-columns: minmax(0, 1fr) 300px; gap: var(--s4); }
 @media (max-width: 1400px) { .app-center-top { grid-template-columns: 1fr; } }
 .app-center-main { display: flex; flex-direction: column; gap: var(--s4); min-width: 0; }
-.message-flow-wrap { border: 2px solid var(--ink); background: var(--white); overflow-x: auto; }
+.message-flow-wrap { border: 2px solid var(--ink); background: var(--surface-0); overflow-x: auto; }
 .invariant-scroll { min-height: 0; }
 .app-center-bottom { display: flex; flex-direction: column; gap: var(--s3); }
 
 /* Cluster view node cards */
 .cluster-list { display: flex; flex-direction: column; gap: var(--s3); }
-.node-card { border: 2px solid var(--ink); background: var(--white); box-shadow: var(--sh-sm); }
+.node-card { border: 2px solid var(--ink); background: var(--surface-0); box-shadow: var(--sh-sm); }
 .node-card-head {
   display: flex; align-items: center; justify-content: space-between; gap: var(--s2);
   padding: var(--s2) var(--s3);
   border-bottom: 2px solid var(--ink);
   background: var(--paper-high);
 }
-.node-card.role-leader .node-card-head { background: var(--yellow); }
-.node-card.role-candidate .node-card-head { background: var(--blue); color: var(--white); }
+.node-card.role-leader .node-card-head { background: var(--yellow); color: var(--on-yellow); }
+.node-card.role-candidate .node-card-head { background: var(--blue); color: var(--on-accent); }
 .node-card-id { font-family: var(--font-mono); font-size: 12px; font-weight: 700; }
 .node-card-index { font-family: var(--font-mono); font-size: 10px; font-weight: 700; }
 .node-card-stats { display: flex; flex-wrap: wrap; gap: var(--s3); padding: var(--s2) var(--s3); }
@@ -1271,14 +1363,14 @@ input[type='checkbox'] {
 .log-entries-empty { padding: var(--s2); font-family: var(--font-mono); font-size: 11px; color: var(--ink-soft); }
 .log-entry { display: flex; gap: var(--s2); font-family: var(--font-mono); font-size: 11px; padding: 2px 0; border-bottom: 1px solid var(--line); }
 .log-entry-idx { color: var(--ink-soft); font-weight: 700; min-width: 26px; }
-.log-entry-term { color: var(--blue); font-weight: 700; }
+.log-entry-term { color: var(--blue-text); font-weight: 700; }
 .log-entry-cmd { word-break: break-all; }
 .index-block { display: flex; gap: var(--s3); padding: var(--s2); }
 .idx-label { font-family: var(--font-mono); font-size: 10px; font-weight: 700; text-transform: uppercase; color: var(--ink-soft); }
 
 /* Message flow */
-.message-flow-svg { display: block; width: 100%; background: var(--white); }
-.msg-node-circle { fill: var(--white); stroke: var(--ink); stroke-width: 2; }
+.message-flow-svg { display: block; width: 100%; background: var(--surface-0); }
+.msg-node-circle { fill: var(--surface-0); stroke: var(--ink); stroke-width: 2; }
 .msg-node.selected .msg-node-circle { fill: var(--yellow); }
 .msg-node-ring { fill: none; stroke: var(--blue); stroke-width: 2; }
 .msg-node-id { font-family: var(--font-mono); font-size: 10px; font-weight: 700; fill: var(--ink); }
@@ -1290,7 +1382,7 @@ input[type='checkbox'] {
 .msg-label { font-family: var(--font-mono); font-size: 9px; font-weight: 700; fill: var(--ink); }
 
 /* Invariants */
-.invariant-panel { border: 2px solid var(--ink); background: var(--white); }
+.invariant-panel { border: 2px solid var(--ink); background: var(--surface-0); }
 .invariant-summary {
   display: flex; align-items: center; justify-content: space-between; gap: var(--s3);
   padding: var(--s2) var(--s3);
@@ -1357,7 +1449,7 @@ input[type='checkbox'] {
   display: block;
   padding: var(--s2);
   border: 2px solid var(--ink);
-  background: var(--white);
+  background: var(--surface-0);
   font-family: var(--font-mono);
   font-size: 11px;
   line-height: 1.45;
@@ -1374,7 +1466,7 @@ input[type='checkbox'] {
   cursor: pointer;
   transition: background 140ms linear, color 140ms linear;
 }
-.invariant-jump:hover { background: var(--yellow); color: var(--ink); }
+.invariant-jump:hover { background: var(--yellow); color: var(--on-yellow); }
 
 .invariant-clean {
   display: flex; align-items: flex-start; gap: var(--s3);
@@ -1391,10 +1483,10 @@ input[type='checkbox'] {
 }
 
 /* State diff */
-.state-diff { border: 2px solid var(--ink); background: var(--white); max-height: 260px; overflow: auto; }
+.state-diff { border: 2px solid var(--ink); background: var(--surface-0); max-height: 260px; overflow: auto; }
 .diff-tree { padding: var(--s2); }
 .diff-row { display: flex; align-items: baseline; gap: var(--s2); font-family: var(--font-mono); font-size: 11.5px; padding: 1px 0; }
-.diff-row.added { background: rgba(255, 204, 0, 0.3); }
+.diff-row.added { background: var(--diff-added); }
 .diff-row.removed { background: var(--red-pale); }
 .diff-row.changed { background: var(--blue-pale); }
 .diff-row.unchanged { color: var(--ink-soft); }
@@ -1408,20 +1500,20 @@ input[type='checkbox'] {
 .diff-group { cursor: pointer; }
 
 /* Run config panel (fault params of a loaded trace) */
-.run-config { border: 2px solid var(--ink); background: var(--white); }
+.run-config { border: 2px solid var(--ink); background: var(--surface-0); }
 .run-config-body { padding: var(--s2) var(--s3); }
 .run-config-row { display: flex; justify-content: space-between; gap: var(--s3); font-family: var(--font-mono); font-size: 11px; padding: 2px 0; }
 .run-config-row .k { color: var(--ink-soft); font-weight: 700; text-transform: uppercase; }
 .run-config-row .v { font-weight: 700; word-break: break-all; text-align: right; }
 .run-config-divider { height: 2px; background: var(--ink); margin: var(--s2) 0; }
-.run-config-seed-chip { display: inline-block; padding: 1px var(--s2); border: 2px solid var(--ink); background: var(--yellow); font-family: var(--font-mono); font-size: 11px; font-weight: 700; }
+.run-config-seed-chip { display: inline-block; padding: 1px var(--s2); border: 2px solid var(--ink); background: var(--yellow); color: var(--on-yellow); font-family: var(--font-mono); font-size: 11px; font-weight: 700; }
 .run-config-toggle { font-family: var(--font-mono); font-size: 10px; font-weight: 700; text-transform: uppercase; }
 .run-config-crash { display: flex; flex-direction: column; gap: 2px; }
 .run-config-crash-row { display: flex; gap: var(--s2); font-family: var(--font-mono); font-size: 11px; }
 .run-config-empty { padding: var(--s2) var(--s3); font-family: var(--font-mono); font-size: 11px; color: var(--ink-soft); }
 
 /* Sparkline */
-.sparkline-svg { display: block; width: 100%; height: 72px; background: var(--white); border: 2px solid var(--ink); }
+.sparkline-svg { display: block; width: 100%; height: 72px; background: var(--surface-0); border: 2px solid var(--ink); }
 
 /* Carried-over utilities */
 .block { display: block; }

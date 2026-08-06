@@ -59,6 +59,7 @@
 | 6.2 | 6 | Wire `--fault-config` + run-metadata sidecar + visualizer panel (2026-07-30) | ✅ completed | Verified live with `configs/fault_test.yaml`: real drop/skew/crash values rendered in-browser; see close-out for the known replay-under-drop limitation |
 | 6.3 | 6 | Live DST Dashboard: `cmd/server`/`internal/api` backend + 4-page frontend rebuild (2026-08-02) | 🟡 partial | `go build`/`go test ./...` clean; 17 new `internal/api` tests pass; full run lifecycle (start/pause/resume/stop/list/export) verified against the real running binary via `curl`; `npm run build`/`tsc` clean. **Not verified**: actual browser rendering of the new pages — no browser tool available this session. **New pre-existing gap surfaced**: liveness-violation counts aren't tied to a jump-able trace event — see close-out below |
 | 6.4 | 6 | Bauhaus visual rebuild from `stitch_mini_dst_visualizer_new.zip` + browser verification (2026-08-06) | ✅ completed | `tsc --noEmit` + `npm run build` + `go build ./...` clean. All four pages driven in a real Chrome window against the running `cmd/server` binary: started a simulation from the Runner form, watched it stream live on Monitor (3D topology, log tail, meters, roster), confirmed a real invariant violation was caught and surfaced, loaded History (stats, comparative chart, run cards, archive table) and Log_Explorer (filters, search, scrubber, event table, TRACE_DETAILS). Three real bugs found and fixed in the process — see close-out |
+| 6.5 | 6 | Landing page + real dark mode + token refactor (2026-08-06) | ✅ completed | `tsc --noEmit`, `npm run build`, `go build/vet/test ./...` all clean. Landing route built from the export's sixth screen incl. its WebGL shader; theme toggle wired to the top-bar control with localStorage + OS fallback and no first-paint flash. Verified in a real browser in BOTH themes across all five routes, with a live 192k-event run streaming. Binary rubric written to `docs/UI-RUBRIC.md`; ADR 011 records the token contract |
 
 ---
 
@@ -75,6 +76,7 @@
 | 2026-07-29 | **Full review found the "Project Complete" claim was false**: zero `_test.go` files existed anywhere despite the ledger marking every test-related item done, and `replay` was a stub. Fixing revealed and repaired much deeper issues. See below. | Investigate the open liveness/churn finding before trusting safety-checker results on real workloads |
 | 2026-08-02 | Live DST Dashboard: new `cmd/server`/`internal/api` Go backend (start/pause/resume/stop/history/export a run over REST+WebSocket) + frontend rebuilt from single-page debugger into a 4-page app (Monitor/Runner/History/Logs). First git commit in this project's history. See below. | Do a real browser click-through of the new pages (not yet done — no browser tool this session); consider Playwright E2E now that there's a live UI worth covering |
 | 2026-08-06 | Frontend rebuilt to the Bauhaus/Neo-Brutalist system from `stitch_mini_dst_visualizer_new.zip` (ADR 010): full `index.css` rewrite, new `TopBar`, rewritten `SideNav`/Monitor/Runner/History/Logs, flat-shaded 3D topology, Space Grotesk self-hosted. Verified by driving the running server in a real Chrome window, not by inspecting the build output. Three real bugs found and fixed while driving it — see below. | Add Playwright E2E now that every page has been exercised by hand; close the liveness-violation gap (carried over) |
+| 2026-08-06 (later) | Built the export's sixth screen (immersive landing + WebGL shader), replaced the `darkreader-lock`-only stance with a real light/dark theme on the top-bar control, and refactored the stylesheet into fixed/themed/derived token families (ADR 011). Audited the export: nothing unused remains, and `stitch_mini_dst_visualizer_fullstack.zip` is byte-identical to the `_new` one. | Playwright E2E against `docs/UI-RUBRIC.md` sections B–F; the liveness-violation gap is still open |
 
 **2026-07-29 session — what was actually wrong, and what's fixed:**
 
@@ -215,6 +217,71 @@ which is exactly the point at which writing the specs is cheap.
 
 ---
 
+### 2026-08-06 (later) — Landing page, dark mode, and the token refactor underneath both
+
+Ran the `fable-5` protocol. Phase 3 named one bottleneck: **the design system
+had no theme axis.** Every colour was a single literal in `:root`, and
+`--white` was doing two incompatible jobs — surface background *and*
+foreground for text on saturated accents. Both requested features needed the
+same missing concept (surfaces that do not participate in theming), so the
+refactor came first and both features fell out of it.
+
+Token families now: **fixed** (accents, `--on-accent`, `--on-yellow`,
+`--term-*`, `--cta-*`), **themed** (the `--paper-*` ramp, `--ink*`, `--line`,
+`--red-deep`, `--blue-text`, the pales), **derived** (`--sh*`, built from
+`--ink`, so offset shadows invert for free). Full contract in ADR 011.
+
+Two structural bugs the refactor was designed to prevent, both of which the
+first implementation pass hit anyway and which are now impossible by
+construction:
+
+1. **Themed foreground on a fixed fill.** `--ink` is themed, so every yellow
+   control rendered light-on-yellow in dark mode — the START SIM button, the
+   active side-rail item, the selected log row. Fixed with `--on-yellow`,
+   pinned dark in both themes.
+2. **Double inversion of a deliberately inverted panel.** The log stream,
+   Runner console and RAW_DUMP used `--ink` as a background. Swapping
+   `--ink`/`--paper` turned them into blinding white slabs in dark mode.
+   Fixed with `--term-bg`/`--term-fg`, dark in both themes.
+
+Also fixed: the selected log row kept its red/blue source-column colour on a
+yellow background, unreadable in both themes.
+
+Landing page is the export's sixth screen, built as a route outside the
+operator shell (`/`), with the console moved under a layout route
+(`/monitor`, `/runner`, `/logs`, `/history`). Copy is verbatim from the
+export. The `ANIMATION_22` WebGL shader is ported as a React component with
+three additions the export lacked: it stops rendering on tab hide, honours
+`prefers-reduced-motion`, and caps its drawing buffer at 1x. The concept
+section's stat plate reads real numbers from `/api/runs` rather than
+inventing them, so the front door cannot drift from what the tool did.
+
+Theme selection: explicit choice (localStorage) beats OS preference, and an
+inline script in `index.html` sets the attribute before first paint — a
+toggle is judged almost entirely on whether it flashes. `darkreader-lock`
+stays, but now it defends a real two-theme design rather than forcing one.
+
+**Export audit** (the "what else is unused" question): nothing is left.
+All six screens plus the shader are now implemented.
+`stitch_mini_dst_visualizer_fullstack.zip` turned out to be byte-identical
+to `stitch_mini_dst_visualizer_new.zip` — a duplicate, not a third source.
+Mockup elements deliberately not built remain the ones listed in ADR 009 §5
+(they map to no real `FaultConfig` field), plus the Monitor mockup's
+`CMD_INPUT_` box and administrator-avatar card, which would be decoration.
+
+Verified in a real browser in **both** themes across all five routes,
+including a live 192,764-event run with 225 violations streaming into the
+Runner console. Binary rubric now lives at `docs/UI-RUBRIC.md`, including
+the five failure modes this project has actually hit.
+
+Still open, unchanged: liveness violations are counted at end-of-run but
+never attached to a `TraceEvent`, so a run can report `failed` with zero
+jump-able violations. Still in pre-existing `internal/sim/scheduler.go`;
+still out of scope for frontend work; still the most misleading thing in
+the product. Playwright E2E remains unwritten.
+
+---
+
 ---
 
 ## Decisions Log (Pointer to decisions/)
@@ -231,6 +298,7 @@ which is exactly the point at which writing the specs is cheap.
 | 008 | Invariant Set: 4 safety + 2 liveness | decided |
 | 009 | Live Runner Architecture: Go backend + RunControl + WS streaming | decided |
 | 010 | Bauhaus/Neo-Brutalist design system replaces dark amber theme | decided |
+| 011 | Theme axis (fixed/themed/derived tokens) + landing page outside the shell | decided |
 
 ---
 

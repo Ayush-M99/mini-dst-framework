@@ -113,6 +113,29 @@ export const ClockIcon: React.FC<IconProps> = ({ size = 14, strokeWidth = 1.6, c
   </svg>
 );
 
+export const SunIcon: React.FC<IconProps> = ({ size = 18, strokeWidth = 1.9, className }) => (
+  <svg {...base(size)} className={className} aria-hidden="true">
+    <circle cx="12" cy="12" r="4.2" stroke="currentColor" strokeWidth={strokeWidth} />
+    <path
+      d="M12 2.6v2.6M12 18.8v2.6M21.4 12h-2.6M5.2 12H2.6M18.6 5.4l-1.8 1.8M7.2 16.8l-1.8 1.8M18.6 18.6l-1.8-1.8M7.2 7.2 5.4 5.4"
+      stroke="currentColor"
+      strokeWidth={strokeWidth}
+      strokeLinecap="round"
+    />
+  </svg>
+);
+
+export const MoonIcon: React.FC<IconProps> = ({ size = 18, strokeWidth = 1.9, className }) => (
+  <svg {...base(size)} className={className} aria-hidden="true">
+    <path
+      d="M20 14.2A8.4 8.4 0 0 1 9.8 4a8.6 8.6 0 1 0 10.2 10.2z"
+      stroke="currentColor"
+      strokeWidth={strokeWidth}
+      strokeLinejoin="round"
+    />
+  </svg>
+);
+
 export const StopIcon: React.FC<IconProps> = ({ size = 16, className }) => (
   <svg {...base(size)} className={className} aria-hidden="true">
     <rect x="6" y="6" width="12" height="12" fill="currentColor" />

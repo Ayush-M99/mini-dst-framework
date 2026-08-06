@@ -70,9 +70,39 @@ the spec; this section restates it and loses to it on any conflict.
   cards, purple, generic dashboard chrome.
 
 Previous direction (dark mode, amber `#D4A843`, IBM Plex Sans) is retired.
-Colour is load-bearing here — yellow = leader, red = violation, blue =
-follower — so the shell also sets `darkreader-lock`; generic dark-mode
-extensions destroy that mapping.
+
+### Theme tokens (ADR 011) — get this wrong and dark mode breaks
+
+Three families in `pkg/visualization/src/index.css`. Never add a raw hex
+outside the `:root` blocks.
+
+- **Fixed, never themed**: `--yellow` `--red` `--blue` (role/severity is
+  data, not decoration), `--on-accent` (#fff, text on saturated fills),
+  `--on-yellow` (#1a1a1a, text on yellow), `--term-bg`/`--term-fg`
+  (terminals — dark in BOTH themes), `--cta-bg`/`--cta-fg`.
+- **Themed**: the `--paper-*` ramp, `--surface-0`, `--ink`, `--ink-soft`,
+  `--line`, `--red-deep`, `--blue-text`, the pales, `--console-*`.
+- **Derived**: `--sh*` build from `--ink` and invert for free.
+
+Two rules that exist because both were violated in practice:
+
+1. A fixed accent fill needs a fixed foreground. `--ink` is themed, so
+   `background: var(--yellow)` without `color: var(--on-yellow)` renders
+   light-on-yellow in dark mode.
+2. A terminal-like surface uses `--term-bg`, never `--ink`. Using `--ink`
+   makes it a blinding white slab in dark mode.
+
+`--ink` means "structure and foreground", not black. `--paper` means "page",
+not white. They swap roles between themes rather than each inverting.
+
+`darkreader-lock` stays in `index.html`: the app ships both themes, and a
+generic inverter destroys the colour→role mapping in either one.
+
+## Verification
+
+Before claiming any frontend work is done, run `docs/UI-RUBRIC.md`. Every
+item is binary; section D requires checking BOTH themes, never inferring one
+from the other.
 
 ## Decision Log
 

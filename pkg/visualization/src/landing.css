@@ -1,0 +1,321 @@
+/* ===========================================================================
+   LANDING — the front door. Full-bleed, outside the operator shell.
+
+   Section rhythm here is deliberately far larger than the console's
+   (96px vs 24px): a marketing page and a dense dashboard should not
+   breathe alike. Tokens come from index.css; nothing new is invented,
+   except three literals inside the CTA, which is a fixed ink section in
+   both themes and therefore cannot use themed tokens.
+   =========================================================================== */
+
+.landing { min-height: 100%; }
+
+.landing-nav {
+  position: sticky;
+  top: 0;
+  z-index: 30;
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: var(--s6);
+  padding: var(--s3) var(--s6);
+  background: var(--paper);
+  border-bottom: 4px solid var(--ink);
+}
+.landing-wordmark {
+  font-family: var(--font-display);
+  font-size: 26px;
+  font-weight: 700;
+  letter-spacing: -0.05em;
+  color: var(--ink);
+  text-decoration: none;
+}
+.landing-wordmark:hover { text-decoration: none; color: var(--blue-text); }
+
+.landing-nav-links { display: flex; gap: var(--s6); }
+.landing-nav-links a {
+  font-family: var(--font-display);
+  font-size: 14px;
+  font-weight: 700;
+  letter-spacing: 0.06em;
+  text-transform: uppercase;
+  color: var(--ink);
+  text-decoration: none;
+}
+.landing-nav-links a:hover {
+  color: var(--blue-text);
+  text-decoration: underline;
+  text-decoration-thickness: 4px;
+  text-underline-offset: 8px;
+}
+.landing-nav-actions { display: flex; align-items: center; gap: var(--s3); }
+@media (max-width: 760px) { .landing-nav-links { display: none; } }
+
+/* --- Hero --- */
+.landing-hero {
+  position: relative;
+  overflow: hidden;
+  min-height: calc(100vh - 76px);
+  display: flex;
+  flex-direction: column;
+  align-items: center;
+  justify-content: center;
+  padding: 96px var(--s6);
+  border-bottom: 4px solid var(--ink);
+}
+.landing-hero-inner { position: relative; z-index: 2; max-width: 1100px; text-align: center; }
+
+.landing-hero-title {
+  font-family: var(--font-display);
+  font-size: clamp(52px, 11vw, 168px);
+  font-weight: 700;
+  line-height: 0.88;
+  letter-spacing: -0.06em;
+  text-transform: uppercase;
+}
+/* The skewed yellow plate — this page's one signature element. */
+.landing-hero-mark {
+  display: inline-block;
+  margin-top: var(--s4);
+  padding: 0 var(--s4) 0.06em;
+  background: var(--yellow);
+  color: var(--on-yellow);
+  border: 4px solid var(--ink);
+  box-shadow: var(--sh-lg);
+  transform: skewX(-12deg);
+}
+
+.landing-hero-lede {
+  max-width: 46ch;
+  margin: var(--s8) auto 0;
+  padding-left: var(--s4);
+  border-left: 8px solid var(--ink);
+  font-family: var(--font-display);
+  font-size: clamp(17px, 2.1vw, 27px);
+  font-weight: 700;
+  line-height: 1.25;
+  letter-spacing: -0.01em;
+  text-align: left;
+  text-transform: uppercase;
+}
+.landing-hero-actions {
+  display: flex; flex-wrap: wrap; justify-content: center; gap: var(--s4);
+  margin-top: var(--s8);
+}
+.btn-lg { min-height: 58px; padding: 0 var(--s8); font-size: 16px; }
+
+.landing-shape { position: absolute; display: block; z-index: 1; pointer-events: none; }
+.shape-a {
+  top: 9%; left: 7%;
+  width: clamp(56px, 8vw, 116px); aspect-ratio: 1;
+  background: var(--yellow);
+  border: 4px solid var(--ink);
+  transform: rotate(-14deg);
+}
+.shape-b {
+  bottom: 14%; right: 8%;
+  width: clamp(84px, 13vw, 210px); aspect-ratio: 1;
+  background: var(--red);
+  border: 4px solid var(--ink);
+  transform: rotate(9deg);
+}
+.shape-c {
+  top: 22%; right: 17%;
+  width: 0; height: 0;
+  border-left: clamp(30px, 4vw, 58px) solid transparent;
+  border-right: clamp(30px, 4vw, 58px) solid transparent;
+  border-bottom: clamp(52px, 7vw, 100px) solid var(--blue);
+  transform: rotate(-8deg);
+}
+@media (max-width: 760px) { .landing-shape { opacity: 0.35; } }
+
+.landing-scroll {
+  position: relative; z-index: 2;
+  display: flex; flex-direction: column; align-items: center; gap: var(--s2);
+  margin-top: 64px;
+  font-family: var(--font-display);
+  font-size: 11px; font-weight: 700; letter-spacing: 0.24em; text-transform: uppercase;
+  color: var(--ink-soft);
+}
+.landing-scroll-rule { width: 2px; height: 44px; background: var(--ink); }
+
+/* --- Content sections --- */
+.landing-section { padding: 96px var(--s6); border-bottom: 4px solid var(--ink); }
+.landing-concept { background: var(--paper-mid); }
+.landing-why { background: var(--paper); }
+
+.landing-h2 {
+  font-family: var(--font-display);
+  font-size: clamp(40px, 7vw, 104px);
+  font-weight: 700;
+  line-height: 0.9;
+  letter-spacing: -0.05em;
+  text-transform: uppercase;
+  padding-bottom: var(--s4);
+  border-bottom: 8px solid var(--ink);
+  margin-bottom: var(--s8);
+}
+.landing-h2-right { text-align: right; }
+
+.landing-two-col {
+  display: grid;
+  grid-template-columns: repeat(auto-fit, minmax(320px, 1fr));
+  gap: 64px;
+  align-items: center;
+  max-width: 1280px;
+  margin: 0 auto;
+}
+.landing-body-lg {
+  font-family: var(--font-display);
+  font-size: clamp(19px, 2.2vw, 26px);
+  font-weight: 500;
+  line-height: 1.35;
+  max-width: 34ch;
+  margin: 0 0 var(--s6);
+}
+.landing-body { font-size: 17px; line-height: 1.65; max-width: 60ch; color: var(--ink-soft); }
+
+.landing-plate { position: relative; }
+.landing-plate-offset {
+  position: absolute; inset: 0;
+  transform: translate(20px, 20px);
+  background: var(--red);
+  border: 4px solid var(--ink);
+}
+.landing-plate-face {
+  position: relative;
+  padding: var(--s8);
+  background: var(--surface-0);
+  border: 4px solid var(--ink);
+  display: flex;
+  flex-direction: column;
+  gap: var(--s6);
+}
+.landing-stat { display: flex; flex-direction: column; gap: var(--s1); }
+.landing-stat-k {
+  font-family: var(--font-mono);
+  font-size: 11px; font-weight: 700; letter-spacing: 0.1em; text-transform: uppercase;
+  color: var(--ink-soft);
+}
+.landing-stat-v {
+  font-family: var(--font-display);
+  font-size: clamp(34px, 4.6vw, 60px);
+  font-weight: 700;
+  line-height: 1;
+  letter-spacing: -0.04em;
+  font-variant-numeric: tabular-nums;
+}
+
+.landing-pillars {
+  display: grid;
+  grid-template-columns: repeat(auto-fit, minmax(272px, 1fr));
+  gap: var(--s8);
+  max-width: 1280px;
+  margin: 0 auto;
+}
+.landing-pillar {
+  padding: var(--s8);
+  background: var(--paper-bright);
+  border: 4px solid var(--ink);
+  box-shadow: var(--sh-lg);
+  transition: background 140ms linear, color 140ms linear, transform 140ms linear;
+}
+.landing-pillar:hover { transform: translate(-3px, -3px); background: var(--yellow); color: var(--on-yellow); }
+.landing-pillar h3 {
+  margin: var(--s6) 0 var(--s3);
+  font-family: var(--font-display);
+  font-size: 23px;
+  font-weight: 700;
+  text-transform: uppercase;
+}
+.landing-pillar p { font-size: 15px; line-height: 1.6; }
+.landing-pillar:hover p { color: var(--on-yellow); }
+
+/* --- CTA: a fixed ink section in both themes, and the one place the
+   WebGL shader runs. It uses the fixed --cta-* pair rather than themed
+   tokens: the slab stays ink in both themes. --- */
+.landing-cta {
+  position: relative;
+  overflow: hidden;
+  min-height: 78vh;
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  padding: 96px var(--s6);
+  background: var(--cta-bg);
+  border-bottom: 4px solid var(--ink);
+}
+.landing-cta-shader { position: absolute; inset: 0; width: 100%; height: 100%; display: block; }
+.landing-cta-block { position: absolute; display: block; z-index: 1; border: 4px solid var(--cta-fg); }
+.block-red { top: 12%; left: 8%; width: 62px; height: 62px; background: var(--red); transform: rotate(45deg); }
+.block-blue { bottom: 12%; right: 9%; width: 88px; height: 88px; background: var(--blue); }
+
+.landing-cta-inner { position: relative; z-index: 2; text-align: center; }
+.landing-cta-eyebrow {
+  margin: 0 0 var(--s6);
+  font-family: var(--font-display);
+  font-size: 13px; font-weight: 700; letter-spacing: 0.5em; text-transform: uppercase;
+  color: var(--yellow);
+}
+.landing-cta-title {
+  font-family: var(--font-display);
+  font-size: clamp(52px, 11vw, 168px);
+  font-weight: 700;
+  line-height: 0.82;
+  letter-spacing: -0.06em;
+  text-transform: uppercase;
+  color: var(--cta-fg);
+  margin-bottom: var(--s8);
+}
+.landing-cta-btn {
+  display: inline-flex; align-items: center; gap: var(--s3);
+  padding: var(--s6) 56px;
+  background: var(--yellow);
+  color: var(--on-yellow);
+  border: 4px solid var(--cta-bg);
+  box-shadow: 8px 8px 0 0 var(--cta-fg);
+  font-family: var(--font-display);
+  font-size: clamp(20px, 3vw, 32px);
+  font-weight: 700;
+  letter-spacing: -0.02em;
+  text-transform: uppercase;
+  text-decoration: none;
+  transition: transform 140ms linear, box-shadow 140ms linear;
+}
+.landing-cta-btn:hover {
+  text-decoration: none;
+  transform: translate(-3px, -3px);
+  box-shadow: 12px 12px 0 0 var(--cta-fg);
+}
+.landing-cta-btn:active { transform: translate(3px, 3px); box-shadow: 3px 3px 0 0 var(--cta-fg); }
+.landing-cta-btn:focus-visible { outline: 3px solid var(--cta-fg); outline-offset: 4px; }
+
+/* --- Footer --- */
+.landing-footer {
+  display: flex; flex-wrap: wrap; align-items: center; justify-content: space-between;
+  gap: var(--s6);
+  padding: 56px var(--s6);
+  background: var(--ink);
+  color: var(--paper);
+}
+.landing-footer-mark {
+  font-family: var(--font-display); font-size: 22px; font-weight: 700; letter-spacing: -0.04em;
+}
+.landing-footer-links { display: flex; flex-wrap: wrap; gap: var(--s6); }
+.landing-footer-links a {
+  font-family: var(--font-display);
+  font-size: 13px; font-weight: 700; letter-spacing: 0.08em; text-transform: uppercase;
+  color: var(--yellow);
+  text-decoration: none;
+}
+.landing-footer-links a:hover { color: var(--paper); text-decoration: underline; }
+.landing-footer-fine {
+  font-family: var(--font-mono);
+  font-size: 11px; letter-spacing: 0.05em; text-transform: uppercase;
+  color: var(--paper);
+  opacity: 0.7;
+}
+
+/* The operator block doubles as the route back to the landing page. */
+.side-rail-operator { display: block; color: inherit; text-decoration: none; }
+.side-rail-operator:hover { background: var(--paper-top); text-decoration: none; }

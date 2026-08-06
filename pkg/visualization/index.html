@@ -4,12 +4,24 @@
     <meta charset="UTF-8" />
     <link rel="icon" type="image/svg+xml" href="/favicon.svg" />
     <meta name="viewport" content="width=device-width, initial-scale=1.0" />
-    <meta name="color-scheme" content="light" />
-    <!-- This UI commits to a single light Bauhaus palette in which colour is
-         load-bearing (yellow = leader, red = violation, blue = follower).
-         Generic dark-mode extensions recolour those semantics into noise, so
-         opt out of Dark Reader's auto-inversion the way it documents. -->
+    <!-- The app ships both themes; `color-scheme` is set per theme from CSS
+         (:root / :root[data-theme='dark']) rather than pinned here.
+         darkreader-lock stays: this UI has a real dark mode, and colour is
+         load-bearing in it (yellow = leader, red = violation, blue =
+         follower), which a generic inverter destroys in either theme. -->
     <meta name="darkreader-lock" />
+    <script>
+      // Set the theme attribute before first paint. Without this the page
+      // renders light for one frame on a dark-preference machine, which is
+      // the flash every theme toggle is judged by.
+      (function () {
+        try {
+          var s = localStorage.getItem('mini-dst-theme');
+          var dark = s === 'dark' || (!s && matchMedia('(prefers-color-scheme: dark)').matches);
+          if (dark) document.documentElement.setAttribute('data-theme', 'dark');
+        } catch (e) {}
+      })();
+    </script>
     <title>SYS_SIM_v2.0 | Mini DST</title>
     <!-- Fonts are self-hosted from /public/fonts and declared in index.css.
          No Google Fonts link: the app must render identically offline. -->

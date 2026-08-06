@@ -1,7 +1,8 @@
 import React from 'react';
 import { NavLink } from 'react-router-dom';
 import { useLiveRunStore } from '../store/liveRunStore';
-import { SettingsIcon, TerminalIcon, HelpIcon } from './Icons';
+import { useThemeStore } from '../store/themeStore';
+import { TerminalIcon, HelpIcon, SunIcon, MoonIcon } from './Icons';
 
 // The mockup's top strip: yellow wordmark block, an uppercase primary nav
 // underlined on the active route, and a right-hand utility cluster.
@@ -9,7 +10,7 @@ import { SettingsIcon, TerminalIcon, HelpIcon } from './Icons';
 // it is the only thing on screen that is visible from every page.
 
 const links = [
-  { to: '/', label: 'Monitor', end: true },
+  { to: '/monitor', label: 'Monitor', end: true },
   { to: '/runner', label: 'Runner', end: false },
   { to: '/logs', label: 'Logs', end: false },
   { to: '/history', label: 'History', end: false }
@@ -17,6 +18,7 @@ const links = [
 
 const TopBar: React.FC = () => {
   const { runId, status, violationCount } = useLiveRunStore();
+  const { theme, toggle } = useThemeStore();
 
   return (
     <header className="top-bar">
@@ -50,9 +52,16 @@ const TopBar: React.FC = () => {
         <NavLink className="icon-btn btn-icon" to="/logs" title="Trace console" aria-label="Trace console">
           <TerminalIcon size={18} />
         </NavLink>
-        <NavLink className="icon-btn btn-icon" to="/runner" title="Run parameters" aria-label="Run parameters">
-          <SettingsIcon size={18} />
-        </NavLink>
+        <button
+          type="button"
+          className="icon-btn btn-icon"
+          onClick={toggle}
+          title={theme === 'dark' ? 'Switch to light theme' : 'Switch to dark theme'}
+          aria-label={theme === 'dark' ? 'Switch to light theme' : 'Switch to dark theme'}
+          aria-pressed={theme === 'dark'}
+        >
+          {theme === 'dark' ? <SunIcon size={18} /> : <MoonIcon size={18} />}
+        </button>
       </div>
     </header>
   );
