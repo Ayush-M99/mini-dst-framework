@@ -1,6 +1,6 @@
 import React from 'react';
 import { Link } from 'react-router-dom';
-import { startRun, pauseRun, resumeRun, stopRun } from '../lib/api';
+import { startRun } from '../lib/api';
 import { useLiveRunStore } from '../store/liveRunStore';
 import type { RunSummary } from '../types/run';
 import { PlayIcon, PauseIcon, StopIcon } from '../components/Icons';
@@ -26,7 +26,10 @@ const Runner: React.FC = () => {
   const [error, setError] = React.useState<string | null>(null);
   const [elapsed, setElapsed] = React.useState(0);
 
-  const { runId, status, metrics, logLines, violationCount, connect, disconnect } = useLiveRunStore();
+  const {
+    runId, status, metrics, logLines, violationCount, finished,
+    connect, disconnect, pause, resume, stop
+  } = useLiveRunStore();
   const consoleRef = React.useRef<HTMLDivElement>(null);
 
   // Deliberately no disconnect-on-unmount: the live stream belongs to the
@@ -75,7 +78,13 @@ const Runner: React.FC = () => {
       .map((n) => String(n).padStart(2, '0'))
       .join(':');
 
-  const progress = metrics && maxEvents > 0 ? Math.min(100, (metrics.step / maxEvents) * 100) : 0;
+  // A run legitimately ends before maxEvents — the queue drains, or a
+  // violation halts it. Measuring progress purely as step/maxEvents left the
+  // bar stuck short of full on a run that had actually completed, which is
+  // the most "is this thing real?" thing the UI did. Once the server says the
+  // run is over, it is 100% done by definition.
+  const rawProgress = metrics && maxEvents > 0 ? Math.min(100, (metrics.step / maxEvents) * 100) : 0;
+  const progress = isDone || finished ? 100 : rawProgress;
 
   const phases: Array<{ name: string; state: PhaseState; meta: string }> = [
     {
@@ -208,9 +217,9 @@ const Runner: React.FC = () => {
             </label>
 
             <div className="runner-actions">
-              <button type="button" className="btn btn-ink" onClick={handleStart} disabled={!!runId}>
-                Deploy_Fault
-              </button>
+              {/* No Deploy button here: it would be a second control firing
+                  exactly the same action as START_SIM two panels over.
+                  Duplicated controls are what make an interface feel fake. */}
               {/* Once a run finishes, its parameters stay locked on screen as
                   the record of what produced the trace. Releasing them is an
                   explicit act, so the operator can't lose that context by
@@ -278,7 +287,7 @@ const Runner: React.FC = () => {
               <button
                 type="button"
                 className="transport-btn blue"
-                onClick={isPaused && runId ? () => resumeRun(runId) : handleStart}
+                onClick={isPaused ? () => void resume() : handleStart}
                 disabled={isRunning || isDone}
               >
                 <PlayIcon size={26} />
@@ -287,7 +296,7 @@ const Runner: React.FC = () => {
               <button
                 type="button"
                 className="transport-btn"
-                onClick={() => runId && pauseRun(runId)}
+                onClick={() => void pause()}
                 disabled={!isRunning}
               >
                 <PauseIcon size={26} />
@@ -296,7 +305,7 @@ const Runner: React.FC = () => {
               <button
                 type="button"
                 className="transport-btn red"
-                onClick={() => runId && stopRun(runId)}
+                onClick={() => void stop()}
                 disabled={!runId || isDone}
               >
                 <StopIcon size={26} />
@@ -317,9 +326,9 @@ const Runner: React.FC = () => {
                 <div className="kpi-k">Violations</div>
                 <div className="kpi-v">{violationCount}</div>
               </div>
-              <div className="kpi">
-                <div className="kpi-k">Health</div>
-                <div className="kpi-v">{metrics ? `${metrics.health.toFixed(0)}%` : '—'}</div>
+              <div className="kpi" title="Share of events that recorded no invariant violation">
+                <div className="kpi-k">Clean events</div>
+                <div className="kpi-v">{metrics ? `${metrics.health.toFixed(1)}%` : '—'}</div>
               </div>
             </div>
 

@@ -79,6 +79,7 @@
 | 2026-08-06 (later) | Built the export's sixth screen (immersive landing + WebGL shader), replaced the `darkreader-lock`-only stance with a real light/dark theme on the top-bar control, and refactored the stylesheet into fixed/themed/derived token families (ADR 011). Audited the export: nothing unused remains, and `stitch_mini_dst_visualizer_fullstack.zip` is byte-identical to the `_new` one. | Playwright E2E against `docs/UI-RUBRIC.md` sections B–F; the liveness-violation gap is still open |
 | 2026-08-06 (audit) | Rewrote README run instructions for the embedded-server workflow; added Verifying-the-install, Troubleshooting and Known-limitations sections. Full backend audit after the frontend work: sim core still has zero goroutines/`time.Now`/`math/rand`, `RunReplay` has no live-run coupling, and **a run started from the web UI produces a byte-identical trace to the CLI for the same seed**. Added the export's landing motion (custom cursor, scroll reveals, magnetic hover, split-text) that the first landing pass omitted. | Playwright E2E; the liveness-violation gap remains the top open item |
 | 2026-08-06 (legibility) | Made a live run *readable*: rewrote `formatLogLine` so every event names the actual message, direction, term and outcome (594 events now yield 594 distinct lines, previously ~5 repeated strings); streamed in-flight messages to the browser and animated them as packets on the 3D topology; labelled the nodes and added a role/packet legend; made the three.js scene theme-aware; added reattach-to-running-run after a reload; replaced the landing concept plate with a scripted Raft illustration. | Playwright E2E; liveness-violation gap still open |
+| 2026-08-06 (truthfulness) | Fixed the counters themselves. The live event tally counted delivered events, not executed ones, under-reporting a fast run by ~33%; `done` could be dropped, freezing progress short of 100%; pause/resume never updated client status; traces without metadata rendered SEED 0 / NODES 0. Added `Recorder.ExecutedCount()`/`ViolationCount()` atomics, `broadcastFinal`, state snapshots, store-owned lifecycle actions, and honest unknowns. Removed a duplicate control and a fictional operator persona. | Playwright E2E; liveness-violation gap still open |
 
 **2026-07-29 session — what was actually wrong, and what's fixed:**
 
@@ -398,6 +399,75 @@ Unexpected benefit: the churn-under-packet-loss pathology is now legible at
 a glance — every node red, zero leaders, terms in the tens of thousands, and
 a continuous stream of `VoteResp ... denied`. The visualisation explains the
 known limitation instead of hiding it.
+
+---
+
+### 2026-08-06 (truthfulness) — the numbers were wrong, not just the presentation
+
+Feedback: the frontend still looked "scammy and not real", progress stalled
+around 95%, and several buttons seemed to do nothing. All three were true,
+and the first one had a genuine data bug underneath it rather than a styling
+problem.
+
+**The live event counter was wrong.** `publishBatch` computed
+`eventCount = len(r.trace)`, where `r.trace` is what the live *consumer*
+received. The scheduler writes into a 1024-deep sink with a non-blocking
+send, so on a fast run it drops events from the live feed (the trace file is
+unaffected). Measured: UI 136,901 against 204,958 on disk — a 33%
+under-report. Fixed by adding atomic `ExecutedCount()` / `ViolationCount()`
+mirrors to `sim.Recorder` and reading those. The simulation loop stays
+single-threaded; the atomics exist purely so an observer on another
+goroutine can read totals without racing. Verified: with a run paused, UI
+and `wc -l` of the trace agreed exactly at 122,699, and the terminated run
+agreed at 219,064 across UI, REST and disk.
+
+**Progress stopped short of 100%.** Two causes. `broadcast` drops messages
+for a slow subscriber — correct for a superseded batch, wrong for `done`, so
+the terminal totals could be lost. Added `broadcastFinal` (bounded 2s wait).
+And progress was `step/maxEvents`, but runs legitimately end early when the
+queue drains or a violation halts them; it now reads 100% once the server
+says the run is over.
+
+**Pause/resume did nothing visible.** The page called the API directly and
+never updated `status`, so the server would be genuinely paused while the UI
+kept displaying RUNNING. Moved pause/resume/stop into the store so the
+status transition travels with the call. Stop deliberately does *not* set a
+terminal status locally — the scheduler still has to unwind, and `done` is
+authoritative. Also added `publishSnapshot` so a state change pushes
+authoritative counters even if batches were being dropped.
+
+**Buttons that did nothing.**
+- `DEPLOY_FAULT` fired exactly the same action as `START_SIM` two panels
+  over. Removed; duplicated controls are what make an interface feel fake.
+- The side rail's `DOCS` link pointed at `/trace.json`, a raw dump that 404s
+  on a fresh clone. Replaced with a live backend-reachability indicator,
+  which is both true and useful — if it reads OFFLINE, nothing on screen is
+  live.
+- The topology header's three decorative traffic-light dots became a real
+  leader/candidate/follower tally.
+
+**Two honesty fixes.** A trace with no `.meta.json` was rendering
+`SEED 0 / NODES 0`; zero looks like data, so it now reads "unknown". And the
+`HEALTH` metric was simply `1 - violations/events`, so it is now labelled
+"clean events" on both Runner and Monitor.
+
+**Verified end to end** against the running server: start -> pause (UI
+PAUSED, server paused, trace frozen on disk, counter exact) -> resume
+(advances) -> terminate (STOPPED, 219,064 everywhere, progress 100%);
+History renders unknowns honestly; Log_Explorer opens a 219k-event trace with
+6,485 violations, working filters, scrubber and TRACE_DETAILS.
+
+**Determinism re-verified after touching the recorder hot path**: three runs
+of one seed produced one hash, replay reproduced exactly, and a different
+seed still diverges.
+
+Not verified: `go test -race`. The toolchain here has no gcc, so `-race`
+cannot build. The new cross-goroutine reads go through `sync/atomic` and are
+race-free by construction, but that is an argument, not a test run.
+
+`docs/UI-RUBRIC.md` gained a section H (honesty of displayed data) with
+binary checks for every bug above, plus five new entries in its failure-mode
+list.
 
 ---
 

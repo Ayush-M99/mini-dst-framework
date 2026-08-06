@@ -35,6 +35,10 @@ type RunSummary struct {
 	StartedAt      *time.Time `json:"startedAt,omitempty"`
 	FinishedAt     *time.Time `json:"finishedAt,omitempty"`
 	TracePath      string     `json:"tracePath"`
+	// False when the run's .meta.json sidecar is missing (an interrupted run,
+	// or a trace copied in by hand). Seed and Nodes are then unknown rather
+	// than zero, and the UI must not render them as 0.
+	MetaKnown      bool       `json:"metaKnown"`
 }
 
 // NodeStatus is the live role/term snapshot for one node, folded from each

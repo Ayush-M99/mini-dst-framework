@@ -1526,3 +1526,31 @@ input[type='checkbox'] {
    carries the distinction so it survives without colour. */
 .topology-legend { margin-top: var(--s3); flex-wrap: wrap; gap: var(--s3); align-items: center; }
 .topology-legend i.dot { border-radius: 50%; }
+
+/* Backend liveness indicator in the side rail (replaces a dead docs link). */
+.backend-status {
+  display: flex; align-items: center; gap: var(--s2);
+  min-height: 34px;
+  font-family: var(--font-mono);
+  font-size: 10px; font-weight: 700; letter-spacing: 0.06em; text-transform: uppercase;
+  color: var(--ink-soft);
+}
+.backend-status-dot { width: 9px; height: 9px; border: 2px solid var(--ink); flex: none; }
+.backend-status.online  .backend-status-dot { background: #00a06a; }
+.backend-status.offline .backend-status-dot { background: var(--red); }
+.backend-status.checking .backend-status-dot { background: var(--paper-dim); }
+.backend-status.offline .backend-status-label { color: var(--red-deep); }
+.backend-status-meta { margin-left: auto; opacity: 0.8; }
+
+/* Live role tally in the topology header. */
+.topology-tally { display: flex; gap: var(--s2); }
+.topology-tally .tally {
+  padding: 1px 6px;
+  border: 2px solid var(--ink);
+  font-family: var(--font-mono);
+  font-size: 11px; font-weight: 700;
+  font-variant-numeric: tabular-nums;
+}
+.topology-tally .leader    { background: var(--yellow); color: var(--on-yellow); }
+.topology-tally .candidate { background: var(--red); color: var(--on-accent); }
+.topology-tally .follower  { background: var(--blue); color: var(--on-accent); }

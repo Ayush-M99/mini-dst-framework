@@ -104,8 +104,17 @@ const History: React.FC = () => {
                   <span className={`pill ${statusPillClass[run.status] ?? 'neutral'}`}>{run.status}</span>
                 </div>
                 <div className="run-card-rows">
-                  <div className="run-card-row"><span>Seed</span><span>{run.seed}</span></div>
-                  <div className="run-card-row"><span>Nodes</span><span>{run.nodes}</span></div>
+                  {/* A trace with no .meta.json has no recorded seed or node
+                      count. Printing 0 there would be a lie, and an unusable
+                      one — the whole promise is that a seed reproduces a run. */}
+                  <div className="run-card-row">
+                    <span>Seed</span>
+                    <span>{run.metaKnown === false ? 'unknown' : run.seed}</span>
+                  </div>
+                  <div className="run-card-row">
+                    <span>Nodes</span>
+                    <span>{run.metaKnown === false ? 'unknown' : run.nodes}</span>
+                  </div>
                   <div className="run-card-row"><span>Events</span><span>{run.eventCount.toLocaleString()}</span></div>
                   <div className="run-card-row">
                     <span>Violations</span>
@@ -139,8 +148,12 @@ const History: React.FC = () => {
                   <tr key={run.id}>
                     <td><span className={`pill ${statusPillClass[run.status] ?? 'neutral'}`}>{run.status}</span></td>
                     <td><Link className="mono" to={`/logs/${run.id}`}>{run.id}</Link></td>
-                    <td className="mono">{run.seed}</td>
-                    <td className="mono">{run.nodes}</td>
+                    <td className={`mono${run.metaKnown === false ? ' dim' : ''}`}>
+                      {run.metaKnown === false ? 'unknown' : run.seed}
+                    </td>
+                    <td className={`mono${run.metaKnown === false ? ' dim' : ''}`}>
+                      {run.metaKnown === false ? '—' : run.nodes}
+                    </td>
                     <td className="mono">{run.eventCount.toLocaleString()}</td>
                     <td className={`mono ${run.violationCount > 0 ? 'bad' : ''}`}>{run.violationCount}</td>
                     <td className="mono">{run.finishedAt ? new Date(run.finishedAt).toLocaleString() : '—'}</td>

@@ -215,11 +215,7 @@ func (r *managedRun) publishBatch(batch []sim.TraceEvent) {
 		}
 	}
 
-	eventCount := len(r.trace)
-	violationCount := 0
-	for _, ev := range r.trace {
-		violationCount += len(ev.Violations)
-	}
+	eventCount, violationCount := r.liveCountsLocked()
 
 	statusesCopy := make(map[string]NodeStatus, len(r.nodeStatus))
 	for k, v := range r.nodeStatus {

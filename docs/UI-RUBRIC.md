@@ -92,6 +92,26 @@ For theme in {light, dark}:
 
 ---
 
+## H. Honesty of displayed data
+
+Every number on screen must be traceable to an authority. These are the
+checks that catch a UI which *looks* alive but is reporting fiction.
+
+- [ ] The live event counter equals `wc -l` of the run's `.jsonl` while the
+      run is paused. Not "close" — equal.
+- [ ] A run that finishes below `maxEvents` still shows 100% progress
+- [ ] Pausing flips the UI status to PAUSED **and** `GET /api/runs/:id`
+      agrees
+- [ ] Resume advances the counter again; Terminate ends at a stable count
+      that matches the trace file
+- [ ] Violation totals in the live view match History for the same run
+- [ ] A trace with no `.meta.json` shows "unknown" for seed/nodes, never `0`
+- [ ] No control is a duplicate of another control's action
+- [ ] Every button either changes something observable or is disabled with a
+      visible reason
+- [ ] Metric labels describe what is actually computed ("clean events", not
+      "health", when the number is simply 1 - violations/events)
+
 ## Known failure modes on this project
 
 1. **A themed token used where a fixed one belongs.** Symptom: light text on
@@ -109,3 +129,19 @@ For theme in {light, dark}:
 5. **Browser extensions repainting the page.** Dark Reader will invert
    everything and make the CSS look broken. Verify computed styles before
    concluding the stylesheet is at fault.
+
+6. **Counting what was delivered instead of what happened.** The live event
+   counter was `len(trace)` on the consumer side, but the live sink drops
+   events when full — so a fast run under-reported by ~33%. Live telemetry
+   must read an authoritative counter (`Recorder.ExecutedCount()`), never a
+   tally of what arrived.
+7. **Dropping a terminal message.** `broadcast` drops for slow subscribers,
+   which is right for a superseded batch and wrong for `done`. Dropping it
+   froze progress short of 100%. Terminal messages use `broadcastFinal`.
+8. **Rendering unknown as zero.** A trace with no metadata sidecar displayed
+   "SEED 0 / NODES 0". Zero is a valid-looking value, so this reads as data
+   rather than absence. Show "unknown".
+9. **Two controls, one action.** DEPLOY_FAULT and START_SIM both started the
+   run. Redundant controls make a real interface feel like a mock-up.
+10. **Inventing a persona.** "OPERATOR_01 / ROOT_ACCESS" implied an auth
+    system that does not exist. Dashboard theatre makes real data look fake.

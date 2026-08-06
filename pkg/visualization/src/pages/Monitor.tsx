@@ -40,6 +40,8 @@ const Monitor: React.FC = () => {
   const nodeEntries = Object.entries(nodeStatuses);
   const health = metrics?.health ?? 0;
   const leaderCount = nodeEntries.filter(([, n]) => n.role === 'leader').length;
+  const candidateCount = nodeEntries.filter(([, n]) => n.role === 'candidate').length;
+  const followerCount = nodeEntries.filter(([, n]) => n.role === 'follower').length;
   const maxTerm = nodeEntries.reduce((m, [, n]) => Math.max(m, n.term), 0);
 
   return (
@@ -69,11 +71,12 @@ const Monitor: React.FC = () => {
             <div className="stat-stack">
               <div className="stat-block ink">
                 <div className="stat-block-k">
-                  <ActivityIcon size={15} /> Consistency Score
+                  <ActivityIcon size={15} /> Clean Events
                 </div>
                 <div className="stat-block-v">
                   {health.toFixed(1)}<small>%</small>
                 </div>
+                <div className="stat-block-sub">no invariant violation</div>
                 <div className="stat-block-rule" />
               </div>
 
@@ -99,7 +102,14 @@ const Monitor: React.FC = () => {
             <section className="card topology-panel">
               <div className="card-head">
                 <span>Network Topology</span>
-                <span className="topology-dots" aria-hidden="true"><i /><i /><i /></span>
+                {/* Was three decorative traffic-light dots copied from the
+                    mockup. Now a live tally, so the same pixels carry real
+                    information. */}
+                <span className="topology-tally">
+                  <span className="tally leader" title="Leaders">{leaderCount}L</span>
+                  <span className="tally candidate" title="Candidates">{candidateCount}C</span>
+                  <span className="tally follower" title="Followers">{followerCount}F</span>
+                </span>
               </div>
               <div className="card-body">
                 <NetworkTopology3D nodeStatuses={nodeStatuses} messages={messages} />
@@ -162,7 +172,7 @@ const Monitor: React.FC = () => {
               <div className="card-body">
                 <div className="meter-row">
                   <div className="meter-head">
-                    <span>Consistency</span>
+                    <span>Clean events</span>
                     <b>{health.toFixed(1)}%</b>
                   </div>
                   <div

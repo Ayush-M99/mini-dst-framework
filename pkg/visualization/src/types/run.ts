@@ -19,6 +19,8 @@ export interface RunSummary {
   startedAt?: string;
   finishedAt?: string;
   tracePath: string;
+  /** False when the .meta.json sidecar is missing: seed/nodes are unknown. */
+  metaKnown?: boolean;
 }
 
 export interface NodeStatus {
@@ -46,7 +48,7 @@ export interface WireMessage {
 }
 
 export interface WsMessage {
-  type: 'batch' | 'violation' | 'done';
+  type: 'batch' | 'snapshot' | 'violation' | 'done';
   nodeStatuses?: Record<string, NodeStatus>;
   metrics?: Metrics;
   logLines?: string[];

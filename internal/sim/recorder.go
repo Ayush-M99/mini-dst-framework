@@ -3,15 +3,24 @@ package sim
 import (
 	"encoding/json"
 	"os"
+	"sync/atomic"
+
 	"mini-dst/internal/invariantpkg"
 )
 
 type Recorder struct {
 	trace       []TraceEvent
-	violations  []invariantpkg.InvariantViolation
+	violationList []invariantpkg.InvariantViolation
 	file        *os.File
 	encoder     *json.Encoder
 	eventIndex  uint64
+
+	// Atomic mirrors of the two counters above, so a reader on another
+	// goroutine (the HTTP/WebSocket layer) can report true totals without
+	// racing the scheduler. The simulation itself stays single-threaded and
+	// never reads these; they exist purely for observation.
+	executed   atomic.Uint64
+	violations atomic.Uint64
 }
 
 func NewRecorder(outputPath string, stopOnViolation bool) (*Recorder, error) {
@@ -27,7 +36,7 @@ func NewRecorder(outputPath string, stopOnViolation bool) (*Recorder, error) {
 	}
 	return &Recorder{
 		trace:      make([]TraceEvent, 0),
-		violations: make([]invariantpkg.InvariantViolation, 0),
+		violationList: make([]invariantpkg.InvariantViolation, 0),
 		file:       f,
 		encoder:    enc,
 		eventIndex: 0,
@@ -37,6 +46,7 @@ func NewRecorder(outputPath string, stopOnViolation bool) (*Recorder, error) {
 func (r *Recorder) Record(ev TraceEvent) TraceEvent {
 	ev.EventID = r.eventIndex
 	r.eventIndex++
+	r.executed.Store(r.eventIndex)
 	r.trace = append(r.trace, ev)
 
 	if r.encoder != nil {
@@ -47,15 +57,26 @@ func (r *Recorder) Record(ev TraceEvent) TraceEvent {
 
 func (r *Recorder) RecordViolation(viol invariantpkg.InvariantViolation) {
 	viol.EventIndex = r.eventIndex - 1
-	r.violations = append(r.violations, viol)
+	r.violationList = append(r.violationList, viol)
+	r.violations.Store(uint64(len(r.violationList)))
 }
+
+// ExecutedCount is the number of events the scheduler has actually run.
+// This is NOT the same as the number delivered to a live subscriber: the
+// live sink drops events when it is full, so counting delivered events
+// under-reports a fast run by a wide margin. Safe to call concurrently.
+func (r *Recorder) ExecutedCount() uint64 { return r.executed.Load() }
+
+// ViolationCount is the running number of recorded violations. Safe to call
+// concurrently.
+func (r *Recorder) ViolationCount() uint64 { return r.violations.Load() }
 
 func (r *Recorder) Trace() []TraceEvent {
 	return r.trace
 }
 
 func (r *Recorder) Violations() []invariantpkg.InvariantViolation {
-	return r.violations
+	return r.violationList
 }
 
 func (r *Recorder) Close() error {
@@ -66,7 +87,7 @@ func (r *Recorder) Close() error {
 }
 
 func (r *Recorder) HasViolation(name string) bool {
-	for _, v := range r.violations {
+	for _, v := range r.violationList {
 		if v.InvariantName == name {
 			return true
 		}

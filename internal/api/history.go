@@ -87,6 +87,7 @@ func ScanHistory(dir string) ([]RunSummary, error) {
 			ID: id, Seed: sf.Seed, Nodes: nodes, Status: sf.Status,
 			EventCount: sf.EventCount, ViolationCount: sf.ViolationCount,
 			FinishedAt: &finishedAt, TracePath: tracePath,
+			MetaKnown: meta != nil,
 		})
 	}
 

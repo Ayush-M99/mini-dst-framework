@@ -1,7 +1,8 @@
 import React from 'react';
 import { Link, NavLink, useNavigate } from 'react-router-dom';
 import { useLiveRunStore } from '../store/liveRunStore';
-import { ServerIcon, PlayIcon, ClockIcon, LayersIcon, DocIcon } from './Icons';
+import { ServerIcon, PlayIcon, ClockIcon, LayersIcon } from './Icons';
+import BackendStatus from './BackendStatus';
 
 // Side rail from the mockup: operator identity block, the four sections,
 // and a footer whose primary control (EXEC_SIM) is a real shortcut to the
@@ -20,9 +21,15 @@ const SideNav: React.FC = () => {
 
   return (
     <nav className="side-rail" aria-label="Sections">
+      {/* The mockup had a fictional "OPERATOR_01 / ROOT_ACCESS" identity.
+          There is no auth in this tool and inventing a persona is exactly
+          the kind of dashboard theatre that makes real data look fake, so
+          this shows the actual run instead. */}
       <Link to="/" className="side-rail-operator">
-        <div className="op-name">Operator_01</div>
-        <div className="op-role">Root_Access</div>
+        <div className="op-name">Mini-DST</div>
+        <div className="op-role">
+          {runId ? `run ${runId.slice(-8)}` : 'no active run'}
+        </div>
       </Link>
 
       <div className="side-rail-nav">
@@ -47,9 +54,7 @@ const SideNav: React.FC = () => {
         >
           {runId ? 'Open_Run' : 'Exec_Sim'}
         </button>
-        <a className="side-rail-link" href="/trace.json" target="_blank" rel="noreferrer">
-          <DocIcon size={14} /> Docs
-        </a>
+        <BackendStatus />
       </div>
     </nav>
   );

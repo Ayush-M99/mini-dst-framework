@@ -16,7 +16,11 @@ import (
 	"mini-dst/internal/sim"
 )
 
-const replayBufferSize = 500
+// Replay lets a late subscriber see recent history. It is deliberately
+// small: every replayed batch carries the event count as of when it was
+// produced, so a large replay makes a freshly-connected client walk through
+// thousands of stale counters before catching up to the truth.
+const replayBufferSize = 120
 
 type managedRun struct {
 	mu         sync.Mutex
@@ -25,6 +29,10 @@ type managedRun struct {
 	trace      []sim.TraceEvent
 	meta       *sim.RunMetadata
 	nodeStatus map[string]NodeStatus
+	// Set while the run is executing. Read for authoritative live counters:
+	// the delivered-event tally under-reports because the live sink drops
+	// events under load.
+	recorder *sim.Recorder
 
 	subsMu sync.Mutex
 	subs   map[chan Message]struct{}
@@ -34,7 +42,10 @@ type managedRun struct {
 func (r *managedRun) subscribe() (chan Message, []Message) {
 	r.subsMu.Lock()
 	defer r.subsMu.Unlock()
-	ch := make(chan Message, 64)
+	// Shallow on purpose. broadcast() drops for a full subscriber, and for
+	// live telemetry dropping a superseded batch is strictly better than
+	// queueing it — a deep buffer just converts backlog into displayed lag.
+	ch := make(chan Message, 16)
 	r.subs[ch] = struct{}{}
 	replay := make([]Message, len(r.replay))
 	copy(replay, r.replay)
@@ -58,6 +69,28 @@ func (r *managedRun) broadcast(msg Message) {
 		select {
 		case ch <- msg:
 		default: // slow subscriber — drop rather than block the broadcaster
+		}
+	}
+}
+
+// broadcastFinal delivers a message that must not be dropped. Ordinary
+// batches are superseded by the next one, so dropping them under load is
+// correct; a terminal message is not superseded by anything. Dropping it
+// left the UI frozen on whatever partial count arrived last — the "progress
+// stops at 95%" bug — and made violation totals disagree with History.
+//
+// Bounded wait, so one wedged subscriber still cannot stall shutdown.
+func (r *managedRun) broadcastFinal(msg Message) {
+	r.subsMu.Lock()
+	defer r.subsMu.Unlock()
+	r.replay = append(r.replay, msg)
+	if len(r.replay) > replayBufferSize {
+		r.replay = r.replay[len(r.replay)-replayBufferSize:]
+	}
+	for ch := range r.subs {
+		select {
+		case ch <- msg:
+		case <-time.After(2 * time.Second):
 		}
 	}
 }
@@ -126,7 +159,7 @@ func (m *Manager) StartRun(req StartRunRequest) (*RunSummary, error) {
 
 	run := &managedRun{
 		summary: RunSummary{
-			ID: id, Seed: seed, Nodes: nodes, Status: StatusRunning,
+			ID: id, Seed: seed, Nodes: nodes, Status: StatusRunning, MetaKnown: true,
 			StartedAt: &startedAt, TracePath: tracePath,
 		},
 		control: control,
@@ -193,6 +226,10 @@ func (m *Manager) runScheduler(run *managedRun, cfg config.SimConfig, tracePath 
 	scheduler.SetControl(run.control)
 	scheduler.SetLiveSink(sink)
 
+	run.mu.Lock()
+	run.recorder = recorder
+	run.mu.Unlock()
+
 	consumerDone := make(chan struct{})
 	go func() {
 		defer close(consumerDone)
@@ -251,7 +288,9 @@ func (m *Manager) runScheduler(run *managedRun, cfg config.SimConfig, tracePath 
 		EventCount: eventCount, ViolationCount: violationCount, FinishedAt: finishedAt,
 	})
 
-	run.broadcast(Message{Type: "done", Status: status, EventCount: eventCount, ViolationCount: violationCount})
+	// The authoritative totals ride on this message; the client trusts them
+	// over its own running tally, which can have missed dropped batches.
+	run.broadcastFinal(Message{Type: "done", Status: status, EventCount: eventCount, ViolationCount: violationCount})
 	run.subsMu.Lock()
 	for ch := range run.subs {
 		close(ch)
@@ -269,6 +308,7 @@ func (m *Manager) Pause(id string) error {
 	run.mu.Lock()
 	run.summary.Status = StatusPaused
 	run.mu.Unlock()
+	run.publishSnapshot(StatusPaused)
 	return nil
 }
 
@@ -281,6 +321,7 @@ func (m *Manager) Resume(id string) error {
 	run.mu.Lock()
 	run.summary.Status = StatusRunning
 	run.mu.Unlock()
+	run.publishSnapshot(StatusRunning)
 	return nil
 }
 
@@ -294,6 +335,56 @@ func (m *Manager) Stop(id string) error {
 	}
 	run.control.Stop()
 	return nil
+}
+
+// liveCountsLocked returns the true executed-event and violation totals.
+// Caller must hold r.mu.
+//
+// len(r.trace) counts only what reached the live consumer, and the sink
+// deliberately drops events when it is full — on a fast run that under-reports
+// by tens of percent, which is why the UI could show 136k events for a run
+// that had actually executed 205k.
+func (r *managedRun) liveCountsLocked() (int, int) {
+	if r.recorder != nil {
+		return int(r.recorder.ExecutedCount()), int(r.recorder.ViolationCount())
+	}
+	events := len(r.trace)
+	violations := 0
+	for _, ev := range r.trace {
+		violations += len(ev.Violations)
+	}
+	return events, violations
+}
+
+// publishSnapshot pushes the authoritative counters at a moment the run
+// changes state. Live batches can be dropped under load, so without this a
+// paused run could sit showing a stale event count with no further batches
+// coming to correct it.
+func (r *managedRun) publishSnapshot(status RunStatus) {
+	r.mu.Lock()
+	eventCount, violationCount := r.liveCountsLocked()
+	statuses := make(map[string]NodeStatus, len(r.nodeStatus))
+	for k, v := range r.nodeStatus {
+		statuses[k] = v
+	}
+	r.mu.Unlock()
+
+	health := 100.0
+	if eventCount > 0 {
+		health = 100.0 * (1 - float64(violationCount)/float64(eventCount))
+		if health < 0 {
+			health = 0
+		}
+	}
+
+	r.broadcastFinal(Message{
+		Type:           "snapshot",
+		Status:         status,
+		NodeStatuses:   statuses,
+		Metrics:        &Metrics{Step: eventCount, Health: health},
+		EventCount:     eventCount,
+		ViolationCount: violationCount,
+	})
 }
 
 func (m *Manager) GetSummary(id string) (RunSummary, bool) {
