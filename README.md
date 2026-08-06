@@ -9,10 +9,13 @@ A production-quality deterministic simulation testing framework for distributed 
 - [Quick Start](#quick-start)
 - [CLI Reference](#cli-reference)
 - [Core Concepts](#core-concepts)
+- [Verifying the install](#verifying-the-install)
 - [Visualizer](#visualizer)
 - [Project Structure](#project-structure)
 - [Configuration](#configuration)
 - [Testing & Quality Gates](#testing--quality-gates)
+- [Troubleshooting](#troubleshooting)
+- [Known limitations](#known-limitations)
 - [Architecture Decision Records](#architecture-decision-records)
 
 ---
@@ -26,6 +29,14 @@ The Mini DST Framework enables **deterministic simulation testing** of distribut
 - **Complete observability**: Every event records state before/after, messages sent, and invariant violations
 - **Perfect replay**: Same seed = byte-identical execution trace forever
 - **Automated bug hunting**: Run thousands of seeds, collect violations, minimize to minimal repro
+
+It ships two front ends over the same engine:
+
+- a **CLI** (`cmd/simulator`) for headless runs, batches, replay and minimization, and
+- a **server** (`cmd/server`) that starts and controls runs over HTTP/WebSocket and
+  serves a web console for watching them live and debugging them afterwards.
+
+The web UI is embedded in the server binary, so deploying is one file.
 
 ### Key Guarantees
 
@@ -97,46 +108,144 @@ Seed → DeterministicRNG (splitmix64 → xoshiro256++)
 
 ### Prerequisites
 
-- Go 1.22+
-- Node.js 20+ (for visualizer)
+- **Go 1.22+** — `go version`
+- **Node.js 20+** — `node --version` (only needed to rebuild the UI)
 
-### Build & Run
+### The one command that gets you everything
+
+The web UI is compiled into the Go binary, so a single process serves both
+the API and the interface. Nothing else has to be running.
 
 ```bash
-# Clone and enter project
 cd D:\Mini-DST
 
-# Build Go CLI
-go build ./...
+# 1. Build the UI once (writes pkg/visualization/dist, which Go embeds)
+cd pkg/visualization && npm install && npm run build && cd ../..
 
-# Run single simulation
-go run ./cmd/simulator simulate --seed 0x1234 --nodes 3 --events 1000 --output trace.jsonl
-
-# Run batch (10 seeds, 5000 events each)
-go run ./cmd/simulator batch --seeds 10 --events 5000 --output results.json
-
-# Export trace for visualizer
-go run ./cmd/simulator export --input trace.jsonl --output ./pkg/visualization/public/trace.json
-
-# Build visualizer
-cd pkg/visualization && npm install && npm run build
-
-# Run visualizer dev server
-npm run dev  # http://localhost:3000
+# 2. Start the server
+go run ./cmd/server --port 8080 --traces-dir ./traces
 ```
 
-### Expected Output
+Open **<http://localhost:8080>**. You should see the MINI-DST landing page.
+Click **START SIM** (or go to `/runner`), press **START_SIM**, and a real
+simulation begins streaming.
+
+> If you change frontend code you must re-run `npm run build` before
+> restarting the server — Go embeds `dist/` at compile time, so the binary
+> keeps serving the last build until you rebuild.
+
+**Flags**
+
+| Flag | Default | Meaning |
+|------|---------|---------|
+| `--port` | `8080` | HTTP port |
+| `--traces-dir` | `./traces` | Where run traces and their sidecars are written. Also the directory the History page scans. |
+
+### Routes
+
+| Route | What it is |
+|-------|-----------|
+| `/` | Landing page |
+| `/monitor` | Live cluster view of the current run: 3D topology, log stream, health meters, node roster |
+| `/runner` | Configure faults, start/pause/resume/terminate a run, watch its console |
+| `/history` | Every run found in `--traces-dir` |
+| `/logs` | Trace debugger for the static `public/trace.json` |
+| `/logs/:runId` | Trace debugger for a specific stored run |
+
+### Frontend development
+
+Only needed if you're editing the UI and want hot reload.
+
+```bash
+# Terminal 1 — backend
+go run ./cmd/server --port 8080 --traces-dir ./traces
+
+# Terminal 2 — Vite dev server, proxies /api and the WebSocket to :8080
+cd pkg/visualization && npm run dev     # http://localhost:3000
+```
+
+The proxy target is pinned to `localhost:8080` in `vite.config.ts`. If you
+start the backend on another port, change it there too.
+
+### CLI only (no server, no browser)
+
+The simulator is fully usable headless — this is the original workflow and
+it still works with nothing else running.
+
+```bash
+# One deterministic run. Exit code is 1 if an invariant is violated.
+go run ./cmd/simulator simulate --seed 0x1234 --nodes 5 --events 1000 --output trace.jsonl
+
+# Sweep many seeds looking for failures
+go run ./cmd/simulator batch --seeds 10 --events 5000
+
+# Prove a recorded trace replays exactly
+go run ./cmd/simulator replay --input trace.jsonl
+
+# Shrink a failing trace to a minimal reproduction
+go run ./cmd/simulator minimize --input trace.jsonl --violation LeaderCompleteness
+
+# Convert a trace for the /logs debugger
+go run ./cmd/simulator export --input trace.jsonl --output pkg/visualization/public/trace.json
+```
+
+**Exit codes:** `0` = clean, `1` = invariant violation found (so it works in
+CI without parsing stdout).
+
+### Expected output
 
 ```
-# Single simulation
-Simulation complete: 1000 events processed
-No violations found
+$ go run ./cmd/simulator simulate --seed 0xDEADBEEF --events 2000
+Simulation complete: 125 events processed
+VIOLATIONS FOUND: 1
+  - LeaderCompleteness: Follower has higher commit index than leader
 
-# Batch run
-Batch run: 10 seeds, 5000 max events
-Batch complete: 10 runs
-Passed: 10, Failed: 0
+$ go run ./cmd/simulator replay --input trace.jsonl
+Loaded 125 events from trace.jsonl
+Replay OK: 125 events reproduced exactly
+
+$ go run ./cmd/simulator batch --seeds 8 --events 2000
+Batch run: 8 seeds, 2000 max events
+Batch complete: 8 runs
+Passed: 6, Failed: 2
 ```
+
+Finding violations is the tool working, not the tool breaking. See
+[Known limitations](#known-limitations) for what the current default config
+does and does not tell you.
+
+---
+
+## Verifying the install
+
+Run these in order. Each prints something you can check without judgement.
+
+```bash
+# 1. Everything compiles and the test suite is green
+go build ./... && go vet ./... && go test ./...
+
+# 2. THE core guarantee: same seed twice = byte-identical trace
+go run ./cmd/simulator simulate --seed 0xDEADBEEF --events 2000 --output /tmp/a.jsonl
+go run ./cmd/simulator simulate --seed 0xDEADBEEF --events 2000 --output /tmp/b.jsonl
+cmp /tmp/a.jsonl /tmp/b.jsonl && echo "DETERMINISM OK"
+
+# 3. A different seed must produce a different trace
+go run ./cmd/simulator simulate --seed 0xFEEDFACE --events 2000 --output /tmp/c.jsonl
+cmp -s /tmp/a.jsonl /tmp/c.jsonl && echo "BROKEN: seed is ignored" || echo "SEEDING OK"
+
+# 4. The HTTP API is alive (server must be running)
+curl -s localhost:8080/api/runs
+
+# 5. The strongest check: a run started from the WEB UI must produce the
+#    same trace as the CLI for the same seed. If this passes, the server
+#    and the browser have not perturbed the simulation in any way.
+go run ./cmd/simulator simulate --seed 0x1234 --nodes 5 --events 2000 --output /tmp/cli.jsonl
+curl -s -X POST localhost:8080/api/runs -H 'Content-Type: application/json'   -d '{"seed":"0x1234","nodes":5,"maxEvents":2000,"dropProbability":0,"maxDelayTicks":0,"stopOnViolation":true}'
+# wait for it to finish, then compare against the file named in tracePath:
+cmp /tmp/cli.jsonl traces/<runId>.jsonl && echo "UI RUN == CLI RUN"
+```
+
+For the UI, `docs/UI-RUBRIC.md` is a binary checklist covering both themes.
 
 ---
 
@@ -319,38 +428,52 @@ type FaultConfig struct {
 | **InvariantPanel** | Live invariant status (safety/liveness), click violation to jump to event |
 | **StateDiff** | Expandable tree diff of state before/after event |
 
-### Usage
+### Two ways in
+
+**Live** — start a run from `/runner` and watch it stream on `/monitor`.
+The backend pushes batched updates over a WebSocket; the run is a real
+simulation writing a real trace to `--traces-dir`.
+
+**Post-mortem** — open any stored run at `/logs/:runId` (History links
+straight there), or export a CLI trace and open `/logs`:
 
 ```bash
-# 1. Generate trace
 go run ./cmd/simulator simulate --seed 0x1234 --events 5000 --output trace.jsonl
-
-# 2. Export for visualizer
 go run ./cmd/simulator export --input trace.jsonl --output pkg/visualization/public/trace.json
-
-# 3. Start visualizer
-cd pkg/visualization && npm run dev
-# Opens http://localhost:3000
+# then open http://localhost:8080/logs
 ```
 
-### Visualizer Controls
+### Debugger controls
 
 | Key | Action |
 |-----|--------|
 | `←` / `→` | Step backward/forward |
 | `Space` | Play/pause |
 | Click timeline | Jump to event |
-| Click node card | Select node (shows detail) |
-| Click violation | Jump to violating event |
+| Click a table row | Select that event |
+| Click a violation | Jump to the violating event |
 | Speed dropdown | 0.5x / 1x / 2x / 4x playback |
 
-### Design System
+### Design system
 
-- **Tone:** Technical / Stark
-- **Signature:** Monospace log-style timeline with syntax highlighting
-- **Colors:** Dark mode, amber accent `#D4A843`, tinted neutrals
-- **Fonts:** JetBrains Mono (code), IBM Plex Sans (UI)
-- **Spacing:** 4px base scale
+Bauhaus / neo-brutalist, taken from the Stitch export in
+`stitch_mini_dst_visualizer_new.zip` (`bauhaus/DESIGN.md`). Full contract in
+[ADR 010](decisions/010-bauhaus-design-system.md); the theme token rules are
+in [ADR 011](decisions/011-theme-axis-and-landing-page.md).
+
+- **Tone:** technical, graphic, high contrast — "form follows function"
+- **Signature:** flat colour blocks with hard offset shadows; no blur, ever
+- **Colour:** warm paper `#f5f0e8`, ink `#1a1a1a`, accents yellow `#ffcc00`
+  (leader) / red `#e63b2e` (violation) / blue `#0055ff` (follower)
+- **Fonts:** Space Grotesk (display), Inter (body), JetBrains Mono (code) —
+  all self-hosted from `public/fonts`, so the app renders identically offline
+- **Radius:** `0` everywhere except pills
+- **Themes:** light and dark, toggled from the top-right control. The choice
+  persists in `localStorage` and beats the OS preference. Role colours are
+  identical in both themes because colour encodes data here, not mood.
+
+Colour is never the only signal — every coloured status also carries a text
+label, so the UI survives a monochrome screenshot or a colour-blind reader.
 
 ---
 
@@ -359,8 +482,10 @@ cd pkg/visualization && npm run dev
 ```
 D:\Mini-DST\
 ├── cmd/
-│   └── simulator/          # CLI entry point
-│       └── main.go         # Commands: simulate, batch, export, minimize
+│   ├── simulator/          # CLI entry point
+│   │   └── main.go         # Commands: simulate, batch, replay, export, minimize
+│   └── server/             # HTTP + WebSocket server; embeds the built UI
+│       └── main.go         # Serves /api/* and the SPA (with history fallback)
 ├── internal/
 │   ├── raft/              # Pure Raft state machine
 │   │   ├── state.go       # NodeState, LogEntry, Role
@@ -385,12 +510,16 @@ D:\Mini-DST\
 │   │   └── ddmin.go       # ddmin algorithm + trace replayer
 │   ├── batch/             # Batch runner
 │   │   └── runner.go      # Multi-seed runner
+│   ├── api/               # Run manager, REST handlers, WebSocket streaming
+│   ├── export/            # Trace -> visualizer JSON conversion
 │   └── config/            # Shared config types
 ├── pkg/visualization/     # React visualizer (separate module)
 │   ├── src/
-│   │   ├── components/    # Timeline, ClusterView, NodeDetail, MessageFlow, InvariantPanel, StateDiff
-│   │   ├── store/         # Zustand store (trace, playback, selection)
-│   │   ├── hooks/         # usePlayback, useTrace, useSelection
+│   │   ├── components/    # Timeline, ClusterView, MessageFlow, InvariantPanel,
+│   │   │                  #   StateDiff, NetworkTopology3D, ShaderBackground, LandingMotion
+│   │   ├── pages/         # Landing, Monitor, Runner, History, Logs
+│   │   ├── store/         # Zustand stores (trace, live run, runs list, theme)
+│   │   ├── hooks/         # usePlayback
 │   │   ├── types/         # TypeScript types matching Go trace
 │   │   └── utils/diff.ts  # JSON tree diff
 │   ├── public/trace.json  # Loaded trace (copied by export CLI)
@@ -492,6 +621,52 @@ cd pkg/visualization && npx playwright test
 - ❌ Global mutable state
 - ❌ `interface{}` in hot paths (use generics/concrete types)
 - ❌ Ad-hoc error strings (use catalogued error codes)
+
+---
+
+## Troubleshooting
+
+| Symptom | Cause | Fix |
+|---------|-------|-----|
+| `404 page not found` at `/` | The UI was never built, so `pkg/visualization/dist` is empty and there is nothing to embed | `cd pkg/visualization && npm run build`, then restart the server |
+| UI changes don't appear | Go embedded `dist/` at compile time | Re-run `npm run build`, then restart `cmd/server` |
+| `npm install` fails on peer deps | Pre-existing `vite` / `@vitejs/plugin-react` version mismatch | `npm install --legacy-peer-deps` |
+| Monitor says "No active run" after a page reload | The live stream lives in browser memory; a hard reload drops it | Start a new run, or open the finished one from History |
+| History is empty | `--traces-dir` points somewhere with no runs in it | Check the flag; the server prints the directory it is using on startup |
+| Port already in use | A previous server is still running | Pick another `--port`, or stop the old process |
+| Colours look inverted or washed out | A dark-mode browser extension is repainting the page | Disable it for localhost; the app has its own theme toggle in the top right |
+| The 3D topology is blank | WebGL is unavailable or blocklisted | The rest of the page still works; check `chrome://gpu` |
+
+---
+
+## Known limitations
+
+Written down rather than smoothed over.
+
+1. **Liveness violations are counted but not addressable.** They are tallied
+   at end-of-run and never attached to an individual `TraceEvent`. A run can
+   therefore report `status: failed` with a nonzero violation count while no
+   event in the exported trace carries a violation you can jump to. Safety
+   violations do not have this problem. Root cause is in
+   `internal/sim/scheduler.go`.
+2. **`eventCount` in the REST summary only lands when a run finishes.**
+   Polling `GET /api/runs/:id` mid-run reports `0`. Live progress comes over
+   the WebSocket instead. Not a correctness bug, but it will mislead anyone
+   scripting against the REST endpoint.
+3. **Rapid leadership churn under packet loss.** With drop probability above
+   roughly 2%, the default election timeouts produce continuous re-elections
+   and large safety-violation counts. This is a property of the configuration,
+   not proof of a Raft bug, and the invariant results under those settings
+   should not be read as a verdict on the implementation.
+4. **Replay under drop is approximate.** See ADR 003 and the PROGRESS.md
+   close-out for the exact boundary.
+5. **`minimize` does not reach the <100-event target** from a 10k-event
+   trace with current ddmin tuning. It does reliably shrink traces by ~50%
+   while preserving the target violation.
+6. **No Playwright E2E yet.** The UI is verified by hand against
+   `docs/UI-RUBRIC.md`.
+7. **Single-user tool.** The WebSocket accepts any origin and there is no
+   authentication. Do not expose the server beyond localhost.
 
 ---
 

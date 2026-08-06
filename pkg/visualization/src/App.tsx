@@ -1,4 +1,6 @@
+import React from 'react';
 import { BrowserRouter, Routes, Route, Outlet } from 'react-router-dom';
+import { useLiveRunStore } from './store/liveRunStore';
 import TopBar from './components/TopBar';
 import SideNav from './components/SideNav';
 import Landing from './pages/Landing';
@@ -11,6 +13,14 @@ import Logs from './pages/Logs';
 // operator shell: it carries its own nav and runs full-bleed. Everything
 // under ConsoleShell is the tool proper.
 function ConsoleShell() {
+  const reattach = useLiveRunStore((s) => s.reattach);
+
+  // Entering the console is the moment to recover a run that the server is
+  // still executing — after a reload, a deep link, or a fresh tab.
+  React.useEffect(() => {
+    void reattach();
+  }, [reattach]);
+
   return (
     <div className="shell">
       <TopBar />

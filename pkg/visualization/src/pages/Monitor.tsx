@@ -16,15 +16,14 @@ const roleClass: Record<string, string> = {
 // channel — the backend emits one flat stream and the classification has to
 // stay in sync with `formatLogLine` in internal/api/publish.go.
 function severityOf(line: string): '' | 'err' | 'warn' | 'net' {
-  const l = line.toLowerCase();
-  if (l.includes('violation') || l.includes('panic')) return 'err';
-  if (l.includes('drop') || l.includes('timeout') || l.includes('crash')) return 'warn';
-  if (l.includes('->') || l.includes('append') || l.includes('vote')) return 'net';
+  if (line.includes('CRASHED') || line.includes('REJECTED') || line.includes('violation')) return 'err';
+  if (line.includes('BECAME') || line.includes('timeout') || line.includes('denied')) return 'warn';
+  if (line.includes('recv') || line.includes('->')) return 'net';
   return '';
 }
 
 const Monitor: React.FC = () => {
-  const { runId, status, nodeStatuses, metrics, violationCount, logLines } = useLiveRunStore();
+  const { runId, status, nodeStatuses, metrics, violationCount, logLines, messages } = useLiveRunStore();
   const [healthHistory, setHealthHistory] = React.useState<number[]>([]);
   const logRef = React.useRef<HTMLDivElement>(null);
 
@@ -103,7 +102,17 @@ const Monitor: React.FC = () => {
                 <span className="topology-dots" aria-hidden="true"><i /><i /><i /></span>
               </div>
               <div className="card-body">
-                <NetworkTopology3D nodeStatuses={nodeStatuses} />
+                <NetworkTopology3D nodeStatuses={nodeStatuses} messages={messages} />
+                <div className="chart-legend topology-legend">
+                  <span><i style={{ background: 'var(--yellow)' }} /> Leader</span>
+                  <span><i style={{ background: 'var(--red)' }} /> Candidate</span>
+                  <span><i style={{ background: 'var(--blue)' }} /> Follower</span>
+                  <span className="dim">packets</span>
+                  <span><i className="dot" style={{ background: '#e63b2e' }} /> RequestVote</span>
+                  <span><i className="dot" style={{ background: '#ffcc00' }} /> VoteResp</span>
+                  <span><i className="dot" style={{ background: '#0055ff' }} /> AppendEntries</span>
+                  <span><i className="dot" style={{ background: '#00a06a' }} /> AppendResp</span>
+                </div>
               </div>
             </section>
 

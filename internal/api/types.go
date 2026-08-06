@@ -55,6 +55,7 @@ type Message struct {
 	NodeStatuses   map[string]NodeStatus `json:"nodeStatuses,omitempty"`
 	Metrics        *Metrics              `json:"metrics,omitempty"`
 	LogLines       []string              `json:"logLines,omitempty"`
+	Messages       []WireMessage         `json:"messages,omitempty"`
 	Violation      *ViolationMsg         `json:"violation,omitempty"`
 	Status         RunStatus             `json:"status,omitempty"`
 	EventCount     int                   `json:"eventCount,omitempty"`
@@ -65,4 +66,14 @@ type ViolationMsg struct {
 	InvariantName string `json:"invariantName"`
 	Message       string `json:"message"`
 	EventIndex    uint64 `json:"eventIndex"`
+}
+
+// WireMessage is one Raft message in flight, sent to the browser so the
+// topology view can animate real traffic instead of decorative motion.
+// Deliberately minimal: enough to draw an arrow and colour it, nothing more.
+type WireMessage struct {
+	From string `json:"from"`
+	To   string `json:"to"`
+	Kind string `json:"kind"`
+	Term uint64 `json:"term"`
 }

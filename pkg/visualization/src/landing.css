@@ -319,3 +319,177 @@
 /* The operator block doubles as the route back to the landing page. */
 .side-rail-operator { display: block; color: inherit; text-decoration: none; }
 .side-rail-operator:hover { background: var(--paper-top); text-decoration: none; }
+
+/* ---------------------------------------------------------------------------
+   MOTION — ported from the export's own keyframes and observer script.
+   This is what makes the page "immersive" rather than merely laid out.
+   Everything here is opt-out: prefers-reduced-motion shows the finished
+   state immediately, and the page is fully usable with all of it disabled.
+   --------------------------------------------------------------------------- */
+
+/* Custom cursor. The native cursor is hidden only while the ring is mounted,
+   and only on the landing page — the console keeps a normal cursor. */
+body.cursor-hidden,
+body.cursor-hidden a,
+body.cursor-hidden button,
+body.cursor-hidden .magnetic { cursor: none; }
+
+.custom-cursor {
+  position: fixed;
+  top: 0;
+  left: 0;
+  width: 40px;
+  height: 40px;
+  border: 4px solid var(--ink);
+  border-radius: 50%;
+  pointer-events: none;
+  z-index: 9999;
+  will-change: transform;
+  transition: width 300ms cubic-bezier(0.175, 0.885, 0.32, 1.275),
+              height 300ms cubic-bezier(0.175, 0.885, 0.32, 1.275),
+              background-color 300ms linear,
+              border-color 300ms linear;
+}
+:root[data-theme='dark'] .custom-cursor { border-color: var(--yellow); }
+.custom-cursor.hovering {
+  width: 64px;
+  height: 64px;
+  background: rgba(26, 26, 26, 0.1);
+}
+:root[data-theme='dark'] .custom-cursor.hovering { background: rgba(255, 204, 0, 0.12); }
+
+/* Scroll reveals. The export re-triggers on re-entry rather than firing
+   once, so scrolling back up replays them; that is preserved. */
+[data-reveal] {
+  opacity: 0;
+  transform: translateY(64px);
+  transition: opacity 900ms cubic-bezier(0.19, 1, 0.22, 1),
+              transform 900ms cubic-bezier(0.19, 1, 0.22, 1);
+}
+[data-reveal].active { opacity: 1; transform: translateY(0); }
+
+[data-reveal-right] {
+  opacity: 0;
+  transform: translateX(80px) rotate(6deg);
+  transition: opacity 1100ms cubic-bezier(0.19, 1, 0.22, 1),
+              transform 1100ms cubic-bezier(0.19, 1, 0.22, 1);
+}
+[data-reveal-right].active { opacity: 1; transform: translateX(0) rotate(0); }
+
+/* The floating blocks explode in rather than sliding, per the export. */
+.landing-shape[data-reveal] {
+  transform: scale(0.3) rotate(-10deg);
+  transition: opacity 1200ms cubic-bezier(0.175, 0.885, 0.32, 1.275),
+              transform 1200ms cubic-bezier(0.175, 0.885, 0.32, 1.275);
+}
+.landing-shape.shape-a[data-reveal].active { opacity: 1; transform: rotate(-14deg); }
+.landing-shape.shape-b[data-reveal].active { opacity: 1; transform: rotate(9deg); }
+.landing-shape.shape-c[data-reveal].active { opacity: 1; transform: rotate(-8deg); }
+
+.landing-cta-block[data-reveal] { transform: scale(0.3) rotate(-10deg); }
+.block-red[data-reveal].active { opacity: 1; transform: rotate(45deg); }
+.block-blue[data-reveal].active { opacity: 1; transform: rotate(0); }
+
+/* Per-character stagger on the headline. */
+.split-char {
+  display: inline-block;
+  opacity: 0;
+  transform: translateY(0.4em);
+  transition: opacity 600ms cubic-bezier(0.19, 1, 0.22, 1),
+              transform 600ms cubic-bezier(0.19, 1, 0.22, 1);
+}
+[data-reveal].active .split-char { opacity: 1; transform: translateY(0); }
+
+/* Magnetic elements get their transform written inline by JS, so the
+   transition here only smooths the release back to rest. */
+.magnetic { transition: transform 220ms cubic-bezier(0.19, 1, 0.22, 1); }
+.landing-pillar.magnetic {
+  transition: transform 220ms cubic-bezier(0.19, 1, 0.22, 1),
+              background 140ms linear, color 140ms linear;
+}
+
+@media (prefers-reduced-motion: reduce) {
+  [data-reveal],
+  [data-reveal-right],
+  .landing-shape[data-reveal],
+  .landing-cta-block[data-reveal],
+  .split-char {
+    opacity: 1 !important;
+    transform: none !important;
+    transition: none !important;
+  }
+  .landing-shape.shape-a[data-reveal] { transform: rotate(-14deg) !important; }
+  .landing-shape.shape-b[data-reveal] { transform: rotate(9deg) !important; }
+  .landing-shape.shape-c[data-reveal] { transform: rotate(-8deg) !important; }
+  .block-red[data-reveal] { transform: rotate(45deg) !important; }
+  .custom-cursor { display: none; }
+}
+
+.split-word { white-space: nowrap; }
+
+
+/* --- Raft illustration in the concept section --- */
+.landing-plate-face { padding: var(--s4); }
+
+.raft-diagram { margin: 0; display: flex; flex-direction: column; gap: var(--s3); }
+.raft-diagram-svg {
+  width: 100%;
+  height: auto;
+  display: block;
+  color: var(--ink);
+  background:
+    radial-gradient(circle, var(--line) 1px, transparent 1px) 0 0 / 20px 20px,
+    var(--surface-0);
+  border: 2px solid var(--ink);
+}
+.raft-diagram-bar {
+  display: flex; flex-wrap: wrap; align-items: baseline; gap: var(--s2);
+  padding: var(--s2) var(--s3);
+  background: var(--ink);
+  color: var(--paper);
+  font-family: var(--font-mono);
+  font-size: 11px;
+}
+.raft-diagram-step { font-weight: 700; color: var(--yellow); }
+.raft-diagram-caption { flex: 1; min-width: 12ch; }
+.raft-diagram-meta { opacity: 0.75; white-space: nowrap; }
+.raft-diagram-controls { display: flex; flex-wrap: wrap; align-items: center; gap: var(--s2); }
+.raft-diagram-note {
+  margin-left: auto;
+  font-family: var(--font-mono);
+  font-size: 10px;
+  letter-spacing: 0.06em;
+  text-transform: uppercase;
+  color: var(--ink-soft);
+}
+
+/* --- Real figures, moved below the diagram --- */
+.landing-figures {
+  display: grid;
+  grid-template-columns: repeat(auto-fit, minmax(180px, 1fr));
+  gap: var(--s4);
+  max-width: 1280px;
+  margin: 0 auto var(--s8);
+}
+.landing-figure {
+  padding: var(--s4);
+  border: 4px solid var(--ink);
+  background: var(--paper-bright);
+  box-shadow: var(--sh);
+}
+.landing-figure-v {
+  display: block;
+  font-family: var(--font-display);
+  font-size: clamp(30px, 4vw, 48px);
+  font-weight: 700;
+  line-height: 1;
+  letter-spacing: -0.04em;
+  font-variant-numeric: tabular-nums;
+}
+.landing-figure-k {
+  display: block;
+  margin-top: var(--s2);
+  font-family: var(--font-mono);
+  font-size: 11px; font-weight: 700; letter-spacing: 0.09em; text-transform: uppercase;
+  color: var(--ink-soft);
+}

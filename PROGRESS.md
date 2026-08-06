@@ -77,6 +77,8 @@
 | 2026-08-02 | Live DST Dashboard: new `cmd/server`/`internal/api` Go backend (start/pause/resume/stop/history/export a run over REST+WebSocket) + frontend rebuilt from single-page debugger into a 4-page app (Monitor/Runner/History/Logs). First git commit in this project's history. See below. | Do a real browser click-through of the new pages (not yet done — no browser tool this session); consider Playwright E2E now that there's a live UI worth covering |
 | 2026-08-06 | Frontend rebuilt to the Bauhaus/Neo-Brutalist system from `stitch_mini_dst_visualizer_new.zip` (ADR 010): full `index.css` rewrite, new `TopBar`, rewritten `SideNav`/Monitor/Runner/History/Logs, flat-shaded 3D topology, Space Grotesk self-hosted. Verified by driving the running server in a real Chrome window, not by inspecting the build output. Three real bugs found and fixed while driving it — see below. | Add Playwright E2E now that every page has been exercised by hand; close the liveness-violation gap (carried over) |
 | 2026-08-06 (later) | Built the export's sixth screen (immersive landing + WebGL shader), replaced the `darkreader-lock`-only stance with a real light/dark theme on the top-bar control, and refactored the stylesheet into fixed/themed/derived token families (ADR 011). Audited the export: nothing unused remains, and `stitch_mini_dst_visualizer_fullstack.zip` is byte-identical to the `_new` one. | Playwright E2E against `docs/UI-RUBRIC.md` sections B–F; the liveness-violation gap is still open |
+| 2026-08-06 (audit) | Rewrote README run instructions for the embedded-server workflow; added Verifying-the-install, Troubleshooting and Known-limitations sections. Full backend audit after the frontend work: sim core still has zero goroutines/`time.Now`/`math/rand`, `RunReplay` has no live-run coupling, and **a run started from the web UI produces a byte-identical trace to the CLI for the same seed**. Added the export's landing motion (custom cursor, scroll reveals, magnetic hover, split-text) that the first landing pass omitted. | Playwright E2E; the liveness-violation gap remains the top open item |
+| 2026-08-06 (legibility) | Made a live run *readable*: rewrote `formatLogLine` so every event names the actual message, direction, term and outcome (594 events now yield 594 distinct lines, previously ~5 repeated strings); streamed in-flight messages to the browser and animated them as packets on the 3D topology; labelled the nodes and added a role/packet legend; made the three.js scene theme-aware; added reattach-to-running-run after a reload; replaced the landing concept plate with a scripted Raft illustration. | Playwright E2E; liveness-violation gap still open |
 
 **2026-07-29 session — what was actually wrong, and what's fixed:**
 
@@ -279,6 +281,123 @@ never attached to a `TraceEvent`, so a run can report `failed` with zero
 jump-able violations. Still in pre-existing `internal/sim/scheduler.go`;
 still out of scope for frontend work; still the most misleading thing in
 the product. Playwright E2E remains unwritten.
+
+---
+
+### 2026-08-06 (audit) — README, backend verification, and the missing landing motion
+
+**Backend is not compromised by any of the frontend work.** Verified rather
+than asserted:
+
+- `go build/vet/test ./...` clean; every CLI subcommand exercised
+  (simulate, batch, replay, export, minimize).
+- Determinism holds: the same seed produces a byte-identical trace across 5
+  repeats; a different seed diverges.
+- `internal/raft` and `internal/sim` contain no `math/rand`, no `time.Now`,
+  no `time.Sleep`, and no goroutines. The only concurrency primitives that
+  entered the core are a nil-guarded `sync.Cond` (pause/resume) and a
+  nil-guarded send-only channel (the live sink) — the loop is still
+  strictly sequential, and both are inert on CLI runs.
+- `RunReplay` has zero coupling to the live-run machinery, so the replay
+  guarantee is structurally independent of the server feature.
+- Pause/resume/stop genuinely gate the scheduler, proven by watching the
+  trace file stop and resume growing rather than by trusting the status
+  field.
+- **The decisive check**: a run started from the web UI produces a
+  byte-identical trace to `cmd/simulator` for the same seed, and that
+  server-produced trace replays exactly. The browser cannot perturb the
+  simulation.
+
+One REST fidelity gap found and documented rather than fixed: `eventCount`
+in `GET /api/runs/:id` only lands when a run finishes, so polling mid-run
+reports 0. Live progress is on the WebSocket. Recorded in the README's
+Known limitations.
+
+**Landing page motion.** The first landing pass built the export's structure
+and copy but none of its behaviour, which is why it did not feel like the
+Stitch page. Added the four things that actually make it immersive, ported
+from the export: the custom cursor ring, scroll reveals via
+IntersectionObserver, magnetic hover, and per-character headline stagger.
+All four no-op under `prefers-reduced-motion` or a coarse pointer.
+
+Two bugs found while verifying it:
+1. Per-character `inline-block` spans separated by non-breaking spaces made
+   every character a line-break opportunity while removing the legal ones,
+   so words split mid-token ("WELCOME T / O MINI-DST"). Fixed by grouping
+   characters into `nowrap` word spans joined by real spaces.
+2. A reveal that translates its own element can change its own intersection
+   ratio and un-reveal itself. Fixed with a hysteresis band (activate at
+   15%, deactivate only at 0%).
+
+Also a methodology note worth keeping: reveals appeared frozen at partial
+opacity for several rounds of debugging. The cause was `document.hidden` —
+the automation tab was backgrounded and Chrome freezes CSS transitions
+there. Setting `transition: none` resolved opacity to 1, proving the
+cascade was correct all along. This is failure mode #4 in `docs/UI-RUBRIC.md`
+and it cost two wrong hypotheses before I measured instead of guessing.
+
+**README** rewritten around the embedded-server workflow (build the UI once,
+run one binary), with a route table, a frontend-dev section, CLI-only usage,
+exit-code semantics, a verification sequence, a troubleshooting table, and
+seven known limitations stated plainly.
+
+---
+
+### 2026-08-06 (legibility) — making a real run look real
+
+Feedback was that a run "looks kinda fake" and that nothing visibly
+demonstrates what is happening. Both were fair, and neither was a backend
+problem — the simulation was already provably real (see the audit close-out
+above). The problem was that the UI threw away almost everything the
+simulation knew.
+
+**Root cause.** `formatLogLine` rendered every event as
+`[t=4736] n1 message_arrival`. The message type, sender, term and outcome
+were all discarded, so thousands of consecutive lines were byte-identical.
+Nothing on the wire described traffic, so the topology had nothing to
+animate and sat there as five static cubes.
+
+**Backend.** `formatLogLine` now names the message and the one field that
+decides whether it mattered — `n4 recv VoteResp n1->n4 t25810 denied`,
+`n1 recv AppendEntries n3->n1 t4 2 entries`, `n2 BECAME CANDIDATE (term 5)`.
+Role transitions outrank whatever triggered them. Five tests in
+`publish_format_test.go` pin these properties, including one asserting that
+consecutive events of different kinds do not collapse to the same string.
+A new `WireMessage` list rides along in each batch (capped at 8 per batch,
+which is a per-second packet budget divided by the ~10Hz batch rate).
+
+Measured before/after on a 600-event run: 594 events produced **594 distinct
+lines**, against roughly five repeated strings before.
+
+**Topology.** Nodes are labelled with sprites, the leader renders larger,
+real messages animate as coloured packets arcing along the edges, and a
+legend maps every colour. Two caps keep it readable: 6 spawned per batch and
+44 concurrent. Dropping packets is correct here — this illustrates traffic,
+it does not audit it.
+
+**Theme bug found while doing it.** The scene hardcoded `INK = 0x1a1a1a`, so
+in dark mode every edge and cube outline was invisible against the dark
+surface. It now reads the live `--ink` token and rebuilds on theme change.
+Same fix for the label sprites.
+
+**Connectivity.** Reloading the page dropped a live run even though the
+server was still executing it. `liveRunStore.reattach()` now asks the API for
+a `running`/`paused` run on entering the console and reconnects to it.
+Verified by hard-reloading into `/monitor` mid-run and watching it pick the
+run back up at ~196k events.
+
+**Landing.** The concept section's stat plate became `RaftDiagram` — a
+ten-step scripted SVG illustration of election, replication, a dropped
+packet, a leader crash and recovery, with pause/step controls. It is
+labelled "scripted illustration — not live data", because an animation
+pretending to be live telemetry would be exactly the kind of fake this
+change set out to remove. The real backend figures moved to their own row
+below, where they are unambiguously real.
+
+Unexpected benefit: the churn-under-packet-loss pathology is now legible at
+a glance — every node red, zero leaders, terms in the tens of thousands, and
+a continuous stream of `VoteResp ... denied`. The visualisation explains the
+known limitation instead of hiding it.
 
 ---
 

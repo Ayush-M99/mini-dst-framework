@@ -1520,3 +1520,9 @@ input[type='checkbox'] {
 .sep { color: var(--line); }
 .k { font-family: var(--font-mono); font-size: 10px; font-weight: 700; letter-spacing: 0.08em; text-transform: uppercase; color: var(--ink-soft); }
 .v { font-family: var(--font-mono); font-size: 13px; font-weight: 700; }
+
+/* Topology legend: role swatches are squares (they describe boxes in the
+   scene), packet swatches are dots (they describe spheres). The shape
+   carries the distinction so it survives without colour. */
+.topology-legend { margin-top: var(--s3); flex-wrap: wrap; gap: var(--s3); align-items: center; }
+.topology-legend i.dot { border-radius: 50%; }

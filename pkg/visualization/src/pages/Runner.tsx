@@ -5,11 +5,12 @@ import { useLiveRunStore } from '../store/liveRunStore';
 import type { RunSummary } from '../types/run';
 import { PlayIcon, PauseIcon, StopIcon } from '../components/Icons';
 
+// Severity is derived from the line text, so it must track formatLogLine in
+// internal/api/publish.go. Those markers are asserted by tests on the Go side.
 function classifyLine(line: string): string {
-  const l = line.toLowerCase();
-  if (l.includes('violation') || l.includes('panic')) return 'console-line-err';
-  if (l.includes('drop') || l.includes('timeout') || l.includes('crash')) return 'console-line-warn';
-  if (l.includes('->') || l.includes('append') || l.includes('vote')) return 'console-line-net';
+  if (line.includes('CRASHED') || line.includes('REJECTED') || line.includes('violation')) return 'console-line-err';
+  if (line.includes('BECAME') || line.includes('timeout') || line.includes('denied')) return 'console-line-warn';
+  if (line.includes('recv') || line.includes('->')) return 'console-line-net';
   return '';
 }
 

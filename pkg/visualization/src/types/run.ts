@@ -37,11 +37,20 @@ export interface ViolationMsg {
   eventIndex: number;
 }
 
+/** One Raft message in flight, used to animate the topology. */
+export interface WireMessage {
+  from: string;
+  to: string;
+  kind: string;
+  term: number;
+}
+
 export interface WsMessage {
   type: 'batch' | 'violation' | 'done';
   nodeStatuses?: Record<string, NodeStatus>;
   metrics?: Metrics;
   logLines?: string[];
+  messages?: WireMessage[];
   violation?: ViolationMsg;
   status?: RunStatus;
   eventCount?: number;
