@@ -11,13 +11,13 @@ type LivenessChecker interface {
 }
 
 type InvariantRegistry struct {
-	safetyCheckers  []InvariantChecker
+	safetyCheckers   []InvariantChecker
 	livenessCheckers []LivenessChecker
 }
 
 func NewInvariantRegistry() *InvariantRegistry {
 	return &InvariantRegistry{
-		safetyCheckers:  make([]InvariantChecker, 0),
+		safetyCheckers:   make([]InvariantChecker, 0),
 		livenessCheckers: make([]LivenessChecker, 0),
 	}
 }
@@ -78,4 +78,23 @@ type InvariantViolation struct {
 	Message       string
 	EventIndex    uint64
 	NodeStates    map[string]interface{}
+}
+
+// DefaultRegistry returns the standard invariant set: four safety checks run
+// after every event, two liveness checks run at end of run.
+//
+// This exists because five separate entry points (CLI, batch, minimizer,
+// server, WebAssembly) each built this list by hand. Adding a seventh
+// invariant meant remembering all five, and forgetting one meant that entry
+// point silently stopped checking it — a test framework quietly not testing
+// something is the worst failure it can have.
+func DefaultRegistry() *InvariantRegistry {
+	r := NewInvariantRegistry()
+	r.RegisterSafety(NoTwoLeadersSameTerm{})
+	r.RegisterSafety(LogMatching{})
+	r.RegisterSafety(LeaderCompleteness{})
+	r.RegisterSafety(StateMachineSafety{})
+	r.RegisterLiveness(EventualLeader{MaxTicks: 10000})
+	r.RegisterLiveness(EventualCommit{MaxTicks: 10000})
+	return r
 }

@@ -114,13 +114,7 @@ func simulateCmd(args []string) {
 		fmt.Fprintf(os.Stderr, "Warning: failed to write run metadata: %v\n", err)
 	}
 
-	invRegistry := invariantpkg.NewInvariantRegistry()
-	invRegistry.RegisterSafety(invariantpkg.NoTwoLeadersSameTerm{})
-	invRegistry.RegisterSafety(invariantpkg.LogMatching{})
-	invRegistry.RegisterSafety(invariantpkg.LeaderCompleteness{})
-	invRegistry.RegisterSafety(invariantpkg.StateMachineSafety{})
-	invRegistry.RegisterLiveness(invariantpkg.EventualLeader{MaxTicks: 10000})
-	invRegistry.RegisterLiveness(invariantpkg.EventualCommit{MaxTicks: 10000})
+	invRegistry := invariantpkg.DefaultRegistry()
 
 	scheduler := sim.NewScheduler(
 		queue,
@@ -292,13 +286,7 @@ func replayCmd(args []string) {
 	}
 	defer recorder.Close()
 
-	invRegistry := invariantpkg.NewInvariantRegistry()
-	invRegistry.RegisterSafety(invariantpkg.NoTwoLeadersSameTerm{})
-	invRegistry.RegisterSafety(invariantpkg.LogMatching{})
-	invRegistry.RegisterSafety(invariantpkg.LeaderCompleteness{})
-	invRegistry.RegisterSafety(invariantpkg.StateMachineSafety{})
-	invRegistry.RegisterLiveness(invariantpkg.EventualLeader{MaxTicks: 10000})
-	invRegistry.RegisterLiveness(invariantpkg.EventualCommit{MaxTicks: 10000})
+	invRegistry := invariantpkg.DefaultRegistry()
 
 	scheduler := sim.NewScheduler(
 		queue,

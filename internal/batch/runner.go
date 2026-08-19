@@ -26,13 +26,7 @@ type BatchRunner struct {
 }
 
 func NewBatchRunner(seeds []uint64, maxEvents uint64, outputDir string, config config.SimConfig) *BatchRunner {
-	reg := invariantpkg.NewInvariantRegistry()
-	reg.RegisterSafety(invariantpkg.NoTwoLeadersSameTerm{})
-	reg.RegisterSafety(invariantpkg.LogMatching{})
-	reg.RegisterSafety(invariantpkg.LeaderCompleteness{})
-	reg.RegisterSafety(invariantpkg.StateMachineSafety{})
-	reg.RegisterLiveness(invariantpkg.EventualLeader{MaxTicks: 10000})
-	reg.RegisterLiveness(invariantpkg.EventualCommit{MaxTicks: 10000})
+	reg := invariantpkg.DefaultRegistry()
 
 	return &BatchRunner{
 		seeds:       seeds,

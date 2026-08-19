@@ -1,6 +1,6 @@
 import { create } from 'zustand';
 import type { RunSummary } from '../types/run';
-import { listRuns } from '../lib/api';
+import { listRuns } from '../lib/backend';
 
 interface RunsState {
   runs: RunSummary[];

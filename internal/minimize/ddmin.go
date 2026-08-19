@@ -18,13 +18,7 @@ type Minimizer struct {
 
 // NewMinimizer creates a new minimizer
 func NewMinimizer(trace []sim.TraceEvent, targetInvariant string, cfg config.SimConfig) *Minimizer {
-	reg := invariantpkg.NewInvariantRegistry()
-	reg.RegisterSafety(invariantpkg.NoTwoLeadersSameTerm{})
-	reg.RegisterSafety(invariantpkg.LogMatching{})
-	reg.RegisterSafety(invariantpkg.LeaderCompleteness{})
-	reg.RegisterSafety(invariantpkg.StateMachineSafety{})
-	reg.RegisterLiveness(invariantpkg.EventualLeader{MaxTicks: 10000})
-	reg.RegisterLiveness(invariantpkg.EventualCommit{MaxTicks: 10000})
+	reg := invariantpkg.DefaultRegistry()
 
 	return &Minimizer{
 		originalTrace:   trace,

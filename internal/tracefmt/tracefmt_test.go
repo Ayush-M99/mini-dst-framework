@@ -1,4 +1,4 @@
-package api
+package tracefmt
 
 import (
 	"encoding/json"
@@ -13,6 +13,10 @@ import (
 // this, every message-arrival event rendered as "n1 message_arrival", so
 // thousands of consecutive lines were byte-identical and the run looked fake.
 // These tests pin the properties that make the output readable.
+//
+// They also pin the exact markers the frontend keys its severity colouring
+// off ("BECAME", "GRANTED", "denied", "REJECTED"), which is why they matter
+// more than their size suggests.
 
 func mustRaw(t *testing.T, v interface{}) json.RawMessage {
 	t.Helper()
@@ -40,7 +44,7 @@ func TestFormatLogLine_MessageArrivalNamesTheMessage(t *testing.T) {
 		EventDetail: mustRaw(t, msg),
 	}
 
-	got := formatLogLine(ev, decodeSnapshot(stateRaw(t, 0, 3)), decodeSnapshot(stateRaw(t, 0, 3)))
+	got := LogLine(ev, DecodeSnapshot(stateRaw(t, 0, 3)), DecodeSnapshot(stateRaw(t, 0, 3)))
 
 	for _, want := range []string{"n2", "RequestVote", "n1->n2", "t3"} {
 		if !strings.Contains(got, want) {
@@ -62,7 +66,7 @@ func TestFormatLogLine_VoteOutcomeIsVisible(t *testing.T) {
 
 	mk := func(m raft.Message) string {
 		ev := sim.TraceEvent{LogicalTime: 9, NodeID: "n3", EventKind: sim.EventMessageArrival, EventDetail: mustRaw(t, m)}
-		return formatLogLine(ev, nodeSnapshot{}, nodeSnapshot{})
+		return LogLine(ev, NodeSnapshot{}, NodeSnapshot{})
 	}
 
 	if g := mk(granted); !strings.Contains(g, "GRANTED") {
@@ -86,7 +90,7 @@ func TestFormatLogLine_HeartbeatDistinguishedFromReplication(t *testing.T) {
 
 	mk := func(m raft.Message) string {
 		ev := sim.TraceEvent{LogicalTime: 1, NodeID: "n2", EventKind: sim.EventMessageArrival, EventDetail: mustRaw(t, m)}
-		return formatLogLine(ev, nodeSnapshot{}, nodeSnapshot{})
+		return LogLine(ev, NodeSnapshot{}, NodeSnapshot{})
 	}
 
 	if g := mk(beat); !strings.Contains(g, "heartbeat") {
@@ -103,10 +107,10 @@ func TestFormatLogLine_RoleChangeWinsOverTrigger(t *testing.T) {
 		NodeID:      "n4",
 		EventKind:   sim.EventTimerFire,
 	}
-	before := decodeSnapshot(stateRaw(t, int(raft.RoleFollower), 4))
-	after := decodeSnapshot(stateRaw(t, int(raft.RoleCandidate), 5))
+	before := DecodeSnapshot(stateRaw(t, int(raft.RoleFollower), 4))
+	after := DecodeSnapshot(stateRaw(t, int(raft.RoleCandidate), 5))
 
-	got := formatLogLine(ev, before, after)
+	got := LogLine(ev, before, after)
 	if !strings.Contains(got, "BECAME CANDIDATE") {
 		t.Errorf("role transition not surfaced: %q", got)
 	}
@@ -140,7 +144,7 @@ func TestFormatLogLine_ConsecutiveEventsAreDistinguishable(t *testing.T) {
 			EventKind:   sim.EventMessageArrival,
 			EventDetail: mustRaw(t, m),
 		}
-		seen[formatLogLine(ev, nodeSnapshot{}, nodeSnapshot{})] = true
+		seen[LogLine(ev, NodeSnapshot{}, NodeSnapshot{})] = true
 	}
 	if len(seen) != len(kinds) {
 		t.Errorf("expected %d distinct lines, got %d: %v", len(kinds), len(seen), seen)

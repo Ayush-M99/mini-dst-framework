@@ -213,13 +213,7 @@ func (m *Manager) runScheduler(run *managedRun, cfg config.SimConfig, tracePath 
 	run.meta = &meta
 	run.mu.Unlock()
 
-	reg := invariantpkg.NewInvariantRegistry()
-	reg.RegisterSafety(invariantpkg.NoTwoLeadersSameTerm{})
-	reg.RegisterSafety(invariantpkg.LogMatching{})
-	reg.RegisterSafety(invariantpkg.LeaderCompleteness{})
-	reg.RegisterSafety(invariantpkg.StateMachineSafety{})
-	reg.RegisterLiveness(invariantpkg.EventualLeader{MaxTicks: 10000})
-	reg.RegisterLiveness(invariantpkg.EventualCommit{MaxTicks: 10000})
+	reg := invariantpkg.DefaultRegistry()
 
 	sink := make(chan sim.TraceEvent, 1024)
 	scheduler := sim.NewScheduler(queue, network, faultInject, cluster, rng, recorder, reg, cfg)

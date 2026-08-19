@@ -1,6 +1,6 @@
 import React from 'react';
 import { Link } from 'react-router-dom';
-import { startRun } from '../lib/api';
+import { startRun, backendLimits, isWasm } from '../lib/backend';
 import { useLiveRunStore } from '../store/liveRunStore';
 import type { RunSummary } from '../types/run';
 import { PlayIcon, PauseIcon, StopIcon } from '../components/Icons';
@@ -16,10 +16,17 @@ function classifyLine(line: string): string {
 
 type PhaseState = 'done' | 'active' | 'pending';
 
+// The active backend decides what it can survive. The WASM engine runs in the
+// visitor's tab, so its ceiling protects that tab; the Go server writes to
+// disk and has a far higher one. Either way the form must not offer a
+// configuration the engine will refuse.
+const LIMITS = backendLimits();
+const DEFAULT_MAX_EVENTS = Math.min(10000, LIMITS.maxEvents);
+
 const Runner: React.FC = () => {
   const [seed, setSeed] = React.useState('');
   const [nodes, setNodes] = React.useState(5);
-  const [maxEvents, setMaxEvents] = React.useState(10000);
+  const [maxEvents, setMaxEvents] = React.useState(DEFAULT_MAX_EVENTS);
   const [dropProbability, setDropProbability] = React.useState(0);
   const [maxDelayTicks, setMaxDelayTicks] = React.useState(0);
   const [stopOnViolation, setStopOnViolation] = React.useState(true);
@@ -182,28 +189,44 @@ const Runner: React.FC = () => {
               </div>
               <input
                 type="range"
-                min={3}
-                max={9}
+                min={LIMITS.minNodes}
+                max={LIMITS.maxNodes}
                 step={2}
                 value={nodes}
                 onChange={(e) => setNodes(Number(e.target.value))}
                 disabled={!!runId}
               />
-              <div className="field-scale"><span>3</span><span>5</span><span>9</span></div>
+              <div className="field-scale">
+                <span>{LIMITS.minNodes}</span>
+                <span>{LIMITS.minNodes + 2}</span>
+                <span>{LIMITS.maxNodes}</span>
+              </div>
             </label>
 
             <label className="field">
               <div className="field-head">
                 <span className="field-name">Max Events</span>
+                <span className="field-value">max {LIMITS.maxEvents.toLocaleString()}</span>
               </div>
               <input
                 type="number"
                 min={100}
+                max={LIMITS.maxEvents}
                 step={100}
                 value={maxEvents}
-                onChange={(e) => setMaxEvents(Number(e.target.value))}
+                onChange={(e) =>
+                  setMaxEvents(
+                    Math.max(100, Math.min(LIMITS.maxEvents, Number(e.target.value) || 0))
+                  )
+                }
                 disabled={!!runId}
               />
+              {isWasm && (
+                <p className="field-note">
+                  The engine runs in this tab, so the ceiling keeps one run from
+                  eating your browser. Nothing is sent to a server.
+                </p>
+              )}
             </label>
 
             <label className="field-check">
@@ -235,7 +258,7 @@ const Runner: React.FC = () => {
                   onClick={() => {
                     setSeed('');
                     setNodes(5);
-                    setMaxEvents(10000);
+                    setMaxEvents(DEFAULT_MAX_EVENTS);
                     setDropProbability(0);
                     setMaxDelayTicks(0);
                     setStopOnViolation(true);

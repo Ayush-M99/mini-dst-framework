@@ -2,179 +2,13 @@ package api
 
 import (
 	"encoding/json"
-	"fmt"
 	"os"
 	"path/filepath"
-	"strings"
 
 	"mini-dst/internal/export"
-	"mini-dst/internal/raft"
 	"mini-dst/internal/sim"
+	"mini-dst/internal/tracefmt"
 )
-
-func roleName(role int) string {
-	switch raft.Role(role) {
-	case raft.RoleFollower:
-		return "follower"
-	case raft.RoleCandidate:
-		return "candidate"
-	case raft.RoleLeader:
-		return "leader"
-	default:
-		return "unknown"
-	}
-}
-
-func eventKindName(k sim.EventKind) string {
-	switch k {
-	case sim.EventMessageArrival:
-		return "message_arrival"
-	case sim.EventTimerFire:
-		return "timer_fire"
-	case sim.EventNodeCrash:
-		return "node_crash"
-	case sim.EventNodeRecover:
-		return "node_recover"
-	case sim.EventClientRequest:
-		return "client_request"
-	default:
-		return "unknown"
-	}
-}
-
-// nodeSnapshot is the slice of a node's state the live view cares about.
-type nodeSnapshot struct {
-	Role        int
-	CurrentTerm uint64
-	CommitIndex uint64
-	LogLen      int
-	valid       bool
-}
-
-func decodeSnapshot(raw json.RawMessage) nodeSnapshot {
-	if len(raw) == 0 {
-		return nodeSnapshot{}
-	}
-	var s struct {
-		Role        int
-		CurrentTerm uint64
-		CommitIndex uint64
-		Log         []json.RawMessage
-	}
-	if json.Unmarshal(raw, &s) != nil {
-		return nodeSnapshot{}
-	}
-	return nodeSnapshot{
-		Role:        s.Role,
-		CurrentTerm: s.CurrentTerm,
-		CommitIndex: s.CommitIndex,
-		LogLen:      len(s.Log),
-		valid:       true,
-	}
-}
-
-func msgTypeName(t raft.MessageType) string {
-	switch t {
-	case raft.MsgRequestVote:
-		return "RequestVote"
-	case raft.MsgRequestVoteResp:
-		return "VoteResp"
-	case raft.MsgAppendEntries:
-		return "AppendEntries"
-	case raft.MsgAppendEntriesResp:
-		return "AppendResp"
-	case raft.MsgInstallSnapshot:
-		return "InstallSnapshot"
-	default:
-		return "Unknown"
-	}
-}
-
-// describeMessage renders a raft message the way an operator reads it:
-// what kind, which way, and the one field that decides whether it mattered
-// (vote granted, append succeeded, how many entries were carried).
-func describeMessage(m raft.Message) string {
-	base := fmt.Sprintf("%s %s->%s t%d", msgTypeName(m.Type), m.From, m.To, m.Term)
-
-	// Payload survives a JSON round-trip as map[string]interface{}, so read
-	// it structurally rather than type-asserting the concrete payload types.
-	raw, err := json.Marshal(m.Payload)
-	if err != nil {
-		return base
-	}
-	var p map[string]interface{}
-	if json.Unmarshal(raw, &p) != nil {
-		return base
-	}
-
-	switch m.Type {
-	case raft.MsgRequestVoteResp:
-		if granted, ok := p["VoteGranted"].(bool); ok {
-			if granted {
-				return base + " GRANTED"
-			}
-			return base + " denied"
-		}
-	case raft.MsgAppendEntries:
-		n := 0
-		if entries, ok := p["Entries"].([]interface{}); ok {
-			n = len(entries)
-		}
-		if n == 0 {
-			return base + " heartbeat"
-		}
-		return fmt.Sprintf("%s %d entries", base, n)
-	case raft.MsgAppendEntriesResp:
-		if ok2, ok := p["Success"].(bool); ok {
-			if ok2 {
-				return base + " ok"
-			}
-			return base + " REJECTED"
-		}
-	}
-	return base
-}
-
-// formatLogLine turns one trace event into a line an operator can actually
-// read. The previous version printed only the event kind ("n1
-// message_arrival"), which is identical for thousands of consecutive events
-// and makes a real run look like a fake one.
-func formatLogLine(ev sim.TraceEvent, before, after nodeSnapshot) string {
-	prefix := fmt.Sprintf("[t=%04d] %s", ev.LogicalTime, ev.NodeID)
-
-	// A role change is the most important thing that can happen to a node,
-	// so it wins over whatever triggered it.
-	if before.valid && after.valid && before.Role != after.Role {
-		return fmt.Sprintf("%s BECAME %s (term %d)", prefix,
-			strings.ToUpper(roleName(after.Role)), after.CurrentTerm)
-	}
-
-	switch ev.EventKind {
-	case sim.EventMessageArrival:
-		var m raft.Message
-		if len(ev.EventDetail) > 0 && json.Unmarshal(ev.EventDetail, &m) == nil {
-			line := fmt.Sprintf("%s recv %s", prefix, describeMessage(m))
-			if n := len(ev.OutMessages); n > 0 {
-				line += fmt.Sprintf("  -> replies %d", n)
-			}
-			return line
-		}
-	case sim.EventTimerFire:
-		if len(ev.OutMessages) > 0 {
-			return fmt.Sprintf("%s timeout -> %s x%d", prefix,
-				msgTypeName(ev.OutMessages[0].Type), len(ev.OutMessages))
-		}
-		return prefix + " timeout"
-	case sim.EventNodeCrash:
-		return prefix + " CRASHED"
-	case sim.EventNodeRecover:
-		return prefix + " recovered"
-	case sim.EventClientRequest:
-		return prefix + " client request"
-	}
-
-	return fmt.Sprintf("%s %s", prefix, eventKindName(ev.EventKind))
-}
 
 // publishBatch folds a batch of newly recorded events into the run's
 // running state (trace, event/violation counts, per-node role/term), then
@@ -195,12 +29,12 @@ func (r *managedRun) publishBatch(batch []sim.TraceEvent) {
 	for _, ev := range batch {
 		r.trace = append(r.trace, ev)
 
-		before := decodeSnapshot(ev.StateBefore)
-		after := decodeSnapshot(ev.StateAfter)
-		if after.valid {
-			r.nodeStatus[string(ev.NodeID)] = NodeStatus{Role: roleName(after.Role), Term: after.CurrentTerm}
+		before := tracefmt.DecodeSnapshot(ev.StateBefore)
+		after := tracefmt.DecodeSnapshot(ev.StateAfter)
+		if after.Valid {
+			r.nodeStatus[string(ev.NodeID)] = NodeStatus{Role: tracefmt.RoleName(after.Role), Term: after.CurrentTerm}
 		}
-		logLines = append(logLines, formatLogLine(ev, before, after))
+		logLines = append(logLines, tracefmt.LogLine(ev, before, after))
 
 		for _, m := range ev.OutMessages {
 			if len(wire) >= maxWireMsgs {
@@ -209,7 +43,7 @@ func (r *managedRun) publishBatch(batch []sim.TraceEvent) {
 			wire = append(wire, WireMessage{
 				From: string(m.From),
 				To:   string(m.To),
-				Kind: msgTypeName(m.Type),
+				Kind: tracefmt.MsgTypeName(m.Type),
 				Term: m.Term,
 			})
 		}

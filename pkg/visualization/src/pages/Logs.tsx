@@ -1,9 +1,9 @@
 import React from 'react';
-import { useParams } from 'react-router-dom';
+import { Link, useParams } from 'react-router-dom';
 import { useTraceStore } from '../store/traceStore';
 import { diffObjects } from '../utils/diff';
 import { normalizeTrace } from '../utils/normalizeTrace';
-import { fetchRunExport } from '../lib/api';
+import { fetchRunExport, isWasm } from '../lib/backend';
 import Timeline from '../components/Timeline';
 import ClusterView from '../components/ClusterView';
 import NodeDetail from '../components/NodeDetail';
@@ -51,7 +51,17 @@ function Logs() {
   // the backend. With no runId, fall back to the static trace.json that
   // `export` writes into public/ — the original standalone-debugger
   // workflow, unchanged, so it still works with no backend running.
+  //
+  // The static build has no such dump (and shipping a multi-megabyte one to
+  // every visitor to show a trace nobody asked for would be absurd), so there
+  // the bare route just asks for a run instead of failing to fetch.
   React.useEffect(() => {
+    if (!runId && isWasm) {
+      setLoadError(null);
+      setLoadStatus('error');
+      return;
+    }
+
     setLoadStatus('loading');
     const source = runId
       ? fetchRunExport(runId)
@@ -139,10 +149,16 @@ function Logs() {
         {loadStatus === 'error' && (
           <>
             <LayersIcon size={40} className="empty-state-icon" />
-            <h2>No trace loaded</h2>
+            <h2>{!runId && isWasm ? 'No run selected' : 'No trace loaded'}</h2>
             <p>
               {runId ? (
                 <>Loading run <code className="mono">{runId}</code> failed{loadError ? ` — ${loadError}` : ''}.</>
+              ) : isWasm ? (
+                <>
+                  The explorer opens a specific run. Pick one from{' '}
+                  <Link to="/history">History</Link>, or start your own in{' '}
+                  <Link to="/runner">Simulation_Runner</Link>.
+                </>
               ) : (
                 <>
                   <code className="mono">/trace.json</code> failed to load{loadError ? ` — ${loadError}` : ''}.

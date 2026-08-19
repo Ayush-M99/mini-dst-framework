@@ -1,6 +1,6 @@
 import { create } from 'zustand';
 import type { WsMessage, WireMessage, NodeStatus, Metrics, RunStatus } from '../types/run';
-import { openRunStream, listRuns, pauseRun, resumeRun, stopRun } from '../lib/api';
+import { openRunStream, listRuns, pauseRun, resumeRun, stopRun } from '../lib/backend';
 
 interface LiveRunState {
   runId: string | null;

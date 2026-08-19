@@ -1,675 +1,692 @@
-# Mini Deterministic Simulation Testing (DST) Framework
+<div align="center">
 
-A production-quality deterministic simulation testing framework for distributed systems, inspired by Antithesis and MIT 6.824. Implements Raft consensus as pure state machines executed under a seeded, deterministic scheduler with fault injection, invariant checking, interactive visualization, and trace minimization.
+# Mini-DST
 
-## Table of Contents
+**A deterministic simulation testing framework for distributed systems.**
 
-- [Overview](#overview)
-- [Architecture](#architecture)
-- [Quick Start](#quick-start)
-- [CLI Reference](#cli-reference)
-- [Core Concepts](#core-concepts)
-- [Verifying the install](#verifying-the-install)
-- [Visualizer](#visualizer)
-- [Project Structure](#project-structure)
-- [Configuration](#configuration)
-- [Testing & Quality Gates](#testing--quality-gates)
-- [Troubleshooting](#troubleshooting)
-- [Known limitations](#known-limitations)
-- [Architecture Decision Records](#architecture-decision-records)
+Raft consensus implemented as a pure state machine, executed under a seeded single-threaded scheduler
+with fault injection, invariant checking, trace minimization, and a live web console.
+
+*Same seed → byte-identical execution trace. Forever.*
+
+[![Go](https://img.shields.io/badge/Go-1.22+-00ADD8?logo=go&logoColor=white)](https://go.dev)
+[![React](https://img.shields.io/badge/React-18-61DAFB?logo=react&logoColor=black)](https://react.dev)
+[![TypeScript](https://img.shields.io/badge/TypeScript-5-3178C6?logo=typescript&logoColor=white)](https://www.typescriptlang.org)
+[![WebAssembly](https://img.shields.io/badge/WebAssembly-ready-654FF0?logo=webassembly&logoColor=white)](https://webassembly.org)
+[![License: MIT](https://img.shields.io/badge/License-MIT-yellow.svg)](LICENSE)
+
+![Mini-DST landing page](docs/screenshots/landing.jpg)
+
+</div>
 
 ---
 
-## Overview
+## Table of contents
 
-The Mini DST Framework enables **deterministic simulation testing** of distributed systems. Unlike traditional testing that relies on non-deterministic thread scheduling and wall-clock time, this framework:
+- [What this is](#what-this-is)
+- [Why deterministic simulation testing](#why-deterministic-simulation-testing)
+- [The console](#the-console)
+- [Quick start](#quick-start)
+- [CLI reference](#cli-reference)
+- [Architecture](#architecture)
+- [How determinism is actually achieved](#how-determinism-is-actually-achieved)
+- [The RNG](#the-rng)
+- [Raft scope](#raft-scope)
+- [Fault model](#fault-model)
+- [Invariants](#invariants)
+- [Trace format and replay](#trace-format-and-replay)
+- [Trace minimization (ddmin)](#trace-minimization-ddmin)
+- [Running in the browser (WebAssembly)](#running-in-the-browser-webassembly)
+- [Project structure](#project-structure)
+- [Testing](#testing)
+- [Known limitations](#known-limitations)
+- [Design system](#design-system)
+- [Architecture decision records](#architecture-decision-records)
+- [License](#license)
 
-- **Eliminates all non-determinism**: Every random decision uses a seeded RNG with explicit stream splitting
-- **Pure state machines**: Raft nodes have zero side effects — no I/O, no threads, no timers
-- **Complete observability**: Every event records state before/after, messages sent, and invariant violations
-- **Perfect replay**: Same seed = byte-identical execution trace forever
-- **Automated bug hunting**: Run thousands of seeds, collect violations, minimize to minimal repro
+---
 
-It ships two front ends over the same engine:
+## What this is
 
-- a **CLI** (`cmd/simulator`) for headless runs, batches, replay and minimization, and
-- a **server** (`cmd/server`) that starts and controls runs over HTTP/WebSocket and
-  serves a web console for watching them live and debugging them afterwards.
+Distributed-system bugs live in the *interleaving* — which goroutine ran first, which packet arrived
+late, which node's clock drifted, which message got dropped. A conventional integration test
+exercises exactly one interleaving, chosen for you by the OS scheduler and the network. You don't
+control it, you can't reproduce it, and the interleaving that actually breaks production is the one
+CI never happened to hit.
 
-The web UI is embedded in the server binary, so deploying is one file.
+Mini-DST makes the interleaving an **input**.
 
-### Key Guarantees
+Every source of nondeterminism — thread scheduling, wall-clock time, network delay, packet loss,
+node crashes — is replaced with a deterministic simulation driven by a single 64-bit seed. The
+consequence:
 
-| Guarantee | Mechanism |
-|-----------|-----------|
-| **Deterministic replay** | Same seed → byte-identical trace forever |
-| **No hidden non-determinism** | No `math/rand`, `time.Now()`, goroutines, or channels in hot path |
-| **Complete traceability** | Every event logs state before/after + messages + violations |
-| **Reproducible bugs** | Seed + event index = exact reproduction |
+| Property | Mechanism |
+|---|---|
+| **Deterministic replay** | Same seed → byte-identical trace, forever |
+| **No hidden nondeterminism** | No `math/rand`, no `time.Now()`, no goroutines, no channels in the simulation path |
+| **Complete traceability** | Every event records state before/after, messages emitted, and invariant results |
+| **Reproducible bugs** | A failure ships as a single integer, not a flaky test |
+
+For that to work, the system under test has to be a **pure state machine**:
+
+```go
+func Step(state NodeState, event Event) (NodeState, []Message)
+```
+
+Value in, value out. No I/O, no timers, no threads. All effects are *returned as data* and enacted
+by the simulator. `internal/raft` imports nothing from `internal/sim` — it structurally cannot cheat.
+
+This is the approach FoundationDB pioneered and [Antithesis](https://antithesis.com) productized,
+built small enough to read in an afternoon.
+
+---
+
+## Why deterministic simulation testing
+
+**What DST gives you**
+
+- A bug found on seed `0x8BADF00D` reproduces byte-for-byte on any machine, any day.
+- The search space becomes enumerable: run thousands of seeds, each a different interleaving.
+- Rare interleavings — the ones that need a 200ms delay on exactly one message during exactly one
+  election — become cheap to find.
+- A failing trace can be automatically *shrunk* to a minimal reproduction.
+
+**What DST does not give you**
+
+It tests your *model* of the system, not the system. Real-clock bugs, real disk corruption,
+performance regressions, and any code path you didn't simulate are all out of scope. Model fidelity
+is the whole ballgame — which is why the same `internal/raft` package is used unchanged by the CLI,
+the server, and the WebAssembly build. There is exactly one implementation under test.
+
+It's complementary to formal methods rather than a replacement: TLA+ model-checks an abstract spec
+exhaustively and tells you about the *design*; DST runs the real code over a sampled state space and
+tells you about the *implementation*.
+
+---
+
+## The console
+
+The whole web UI is compiled into the binary with `go:embed`. One 23 MB executable, no Node, no
+internet, renders identically offline.
+
+### Monitor — watch a run stream live
+
+400,000 events executed in a few seconds, streaming over WebSocket: 3D network topology with
+animated packets, per-node roles, live counters, and a readable log tail.
+
+![Monitor page](docs/screenshots/monitor.jpg)
+
+### Runner — configure and drive a simulation
+
+Seed, node count, event budget, packet loss, network latency, halt-on-violation. Pause, resume and
+terminate a run mid-flight — pausing happens *between* events, so it cannot change the trace.
+
+![Runner page](docs/screenshots/runner.jpg)
+
+### Log Explorer — step through the execution
+
+Every event, with its logical timestamp, the node it hit, the messages it produced, the state before
+and after, and the result of every invariant check.
+
+![Log Explorer](docs/screenshots/log-explorer.jpg)
+
+### …and jump straight to the violation
+
+Filter to errors and the 2,267-event trace collapses to the one event that broke a safety property —
+here `LeaderCompleteness` tripping at logical tick 1060 on node `n2`, with the exact
+`RequestVoteResp` payload that caused it.
+
+![Invariant violation](docs/screenshots/violation.jpg)
+
+### History — every run ever executed
+
+Each run is a seed plus a fault configuration, replayable byte-for-byte from the trace on disk.
+
+![History page](docs/screenshots/history.jpg)
+
+---
+
+## Quick start
+
+### Requirements
+
+- **Go 1.22+** — to build
+- **Node 20+** — only to rebuild the frontend
+- **Nothing at all** — to *run* a prebuilt `mini-dst` binary
+
+### Build and run (Windows)
+
+```powershell
+git clone https://github.com/Ayush-M99/mini-dst-framework.git
+cd mini-dst-framework
+.\build.ps1          # builds the UI, runs go vet + go test, builds mini-dst.exe
+.\mini-dst.exe       # picks a free port from 8080, opens your browser
+```
+
+`build.ps1` does one thing worth calling out: after linking, it **greps the binary for the hashed JS
+bundle name** produced by the frontend build. Go's build cache has been observed silently embedding
+a stale `dist/`, which is invisible until the app behaves like an older version. If the fingerprint
+doesn't match, the script clears the cache and rebuilds.
+
+### Build and run (macOS / Linux)
+
+```bash
+git clone https://github.com/Ayush-M99/mini-dst-framework.git
+cd mini-dst-framework
+
+cd pkg/visualization && npm install --legacy-peer-deps && npm run build && cd ../..
+go build -ldflags '-s -w' -o mini-dst ./cmd/mini-dst
+./mini-dst
+```
+
+### Run a simulation from the command line
+
+```bash
+go run ./cmd/simulator simulate -seed 42 -nodes 5 -events 3000 -output trace.jsonl
+```
+
+```
+Simulation complete: 2267 events processed
+VIOLATIONS FOUND: 1
+  - LeaderCompleteness: Follower has higher commit index than leader
+```
+
+Exit code `1` means a violation was found — that's the tool working, not crashing.
+
+### Prove determinism in 20 seconds
+
+```bash
+go run ./cmd/simulator simulate -seed 42 -nodes 5 -events 3000 -output a.jsonl
+go run ./cmd/simulator simulate -seed 42 -nodes 5 -events 3000 -output b.jsonl
+go run ./cmd/simulator simulate -seed 43 -nodes 5 -events 3000 -output c.jsonl
+sha256sum a.jsonl b.jsonl c.jsonl
+```
+
+```
+0fa803f29098139003b3726ffc07d457bf417866513bda36b49030a10d60fcf0  a.jsonl
+0fa803f29098139003b3726ffc07d457bf417866513bda36b49030a10d60fcf0  b.jsonl
+68530431b20e770c19b97e566b676cdb09c48abcd1eab05923fb9c4792df1ce2  c.jsonl
+```
+
+Two separate processes, same seed, 2.6 MB of trace — identical SHA256. Not "the same result": the
+same *bytes*, including every before/after state snapshot. Seed 43 diverges immediately.
+
+The same seed run through the **web server** produces the same 2,267 events and the same violation
+at the same logical tick as the CLI — two entirely different front ends over one engine.
+
+---
+
+## CLI reference
+
+```
+mini-dst <command> [flags]
+
+  simulate   Run a single simulation
+  batch      Run a batch of simulations across many seeds
+  replay     Replay a recorded trace
+  export     Convert a trace to the visualizer's JSON format
+  minimize   Shrink a failing trace with delta debugging
+```
+
+### `simulate`
+
+| Flag | Default | Meaning |
+|---|---|---|
+| `-seed` | `81985529216486895` | 64-bit seed. Decimal or `0x` hex. |
+| `-nodes` | `5` | Cluster size |
+| `-events` | `10000` | Max events to process |
+| `-output` | `trace.jsonl` | Trace output path |
+| `-fault-config` | — | Path to a fault-injection YAML file |
+
+### `batch`
+
+```bash
+go run ./cmd/simulator batch -seeds 50 -events 2000 -output results.json
+```
+
+```
+Batch run: 50 seeds, 2000 max events
+Batch complete: 50 runs
+Passed: 35, Failed: 15
+```
+
+Roughly 2.7 seconds for 50 seeds. Each result carries the seed, pass/fail, the names of any
+invariants that tripped, the event count, and the path to that seed's trace — so any failure is a
+one-integer reproduction.
+
+### `replay`
+
+```bash
+go run ./cmd/simulator replay -input trace.jsonl
+```
+
+Seed, cluster size and fault config are auto-filled from the `trace.meta.json` sidecar when present.
+
+### `minimize`
+
+```bash
+go run ./cmd/simulator minimize -input trace.jsonl \
+  -violation LeaderCompleteness -output minimal_trace.jsonl
+```
+
+### `export`
+
+```bash
+go run ./cmd/simulator export -input trace.jsonl -output trace.json
+```
 
 ---
 
 ## Architecture
 
 ```
-┌─────────────────────────────────────────────────────────────────┐
-│                        SIMULATION LOOP                          │
-├─────────────────────────────────────────────────────────────────┤
-│  Event Queue (priority queue by logical time)                  │
-│        │                                                        │
-│        ▼                                                        │
-│  ┌─────────────────────────────────────────────────────────┐   │
-│  │ Scheduler (single-threaded, deterministic)             │   │
-│  │  1. Pop min logical_time event                         │   │
-│  │  2. Apply fault injection (drop/delay/crash)           │   │
-│  │  3. Snapshot state before                               │   │
-│  │  4. Step target node: Step(state, event) → (state, out)│   │
-│  │  5. Snapshot state after                                │   │
-│  │  6. Record TraceEvent (before/after/messages/violations)│   │
-│  │  7. Check safety invariants                            │   │
-│  │  8. Enqueue outbound messages → FakeNetwork             │   │
-│  │  9. Schedule next timer for node                        │   │
-│  │ 10. Poll FakeNetwork → enqueue ready messages          │   │
-│  └─────────────────────────────────────────────────────────┘   │
-│        │                                                        │
-│        ▼                                                        │
-│  FakeNetwork (delay, drop, reorder, clock skew)                │
-│        │                                                        │
-│        ▼                                                        │
-│  InvariantChecker (safety after every event, liveness at end)  │
-│        │                                                        │
-│        ▼                                                        │
-│  Trace Recorder (JSONL streaming)                               │
-└─────────────────────────────────────────────────────────────────┘
+                      ┌──────────────────────────────┐
+   seed (uint64) ────▶│  DeterministicRNG (xoshiro)  │
+                      └───┬──────────┬───────────┬───┘
+                 Split()  │ Split()  │           │ (parent stream)
+                          ▼          ▼           ▼
+                  ┌────────────┐ ┌────────┐  election timeouts,
+                  │FakeNetwork │ │ Fault  │  client-request timing
+                  │delay/drop  │ │Injector│
+                  └─────┬──────┘ └───┬────┘
+                        │            │
+        ┌───────────────▼────────────▼──────────────────────────┐
+        │  Scheduler  (single goroutine, no wall clock)          │
+        │                                                        │
+        │   1. pop min (logicalTime, eventID) from a binary heap  │
+        │   2. faultInjector.MaybeMutate(event) → drop / skew     │
+        │   3. snapshot node state BEFORE                         │
+        │   4. newState, out := raft.Step(state, event)   ◀── PURE│
+        │   5. snapshot AFTER                                     │
+        │   6. run 4 safety invariants across the whole cluster   │
+        │   7. Recorder.Record(TraceEvent{…}) → JSONL + live sink │
+        │   8. network.Send(out)                                  │
+        │   9. rearm timer iff a timer fired or a role changed    │
+        │  10. network.PollDue(each node, now) → enqueue arrivals │
+        └───────────────┬───────────────────────┬────────────────┘
+                        │                       │
+              trace.jsonl (disk)        live sink chan (non-blocking)
+                        │                       │
+                        ▼                       ▼
+              replay / ddmin / export     WebSocket → React console
 ```
 
-### Core Data Flow
+Three structural rules hold the design together:
 
-```
-Seed → DeterministicRNG (splitmix64 → xoshiro256++)
-         │
-         ├──→ FaultInjector (drop/delay decisions via RNG.Split())
-         ├──→ FakeNetwork (delay/drop via RNG.Split())
-         └──→ Scheduler (event ordering via RNG.Split())
-                  │
-                  ▼
-            Event Queue → Scheduler Loop → TraceEvent (JSONL)
-                  │                            │
-                  ▼                            ▼
-            InvariantChecker            Visualizer (JSON)
-                  │
-                  ▼
-            Batch Runner → Results JSON
-```
+1. **The Raft package cannot cheat.** It imports nothing from `sim`. It cannot read a clock or send
+   a packet — it returns messages as values.
+2. **The simulator owns every effect.** Time is an integer counter. The network is a map of pending
+   messages. A crash is an event kind.
+3. **Everything is recorded.** Each `TraceEvent` carries `state_before`, `state_after`, the outbound
+   messages and any violations — enough for the UI to diff and the minimizer to replay.
 
 ---
 
-## Quick Start
+## How determinism is actually achieved
 
-### Prerequisites
+"Same seed = same trace" is easy to claim and surprisingly hard to hold. Three things must be
+pinned:
 
-- **Go 1.22+** — `go version`
-- **Node.js 20+** — `node --version` (only needed to rebuild the UI)
+### 1. Randomness
 
-### Easiest: build the app once, then double-click it
+One seed, one PRNG, explicit sub-streams. See [The RNG](#the-rng).
 
-```powershell
-.uild.ps1
-```
+### 2. Time
 
-That builds the web UI, runs the Go checks, and produces a single
-self-contained **`mini-dst.exe`** (~19 MB) with the engine, the API and the
-whole interface inside it.
-
-Then just **double-click `mini-dst.exe`**. It picks a free port, opens your
-browser, and prints where it put the traces:
-
-```
-──────────────────────────────────────────────────────────
-  MINI-DST — deterministic simulation testing
-──────────────────────────────────────────────────────────
-  Open:     http://localhost:8080
-  Traces:   D:\Mini-DST	races
-
-  Press Ctrl+C to stop (or just close this window).
-──────────────────────────────────────────────────────────
-```
-
-Click **START SIM** (or go to `/runner`), press **START_SIM**, and a real
-simulation begins streaming.
-
-The exe needs nothing installed — no Node, no Go, no separate frontend
-server. Copy it anywhere and it works; it keeps its `traces/` folder beside
-itself.
-
-| Flag | Default | Meaning |
-|------|---------|---------|
-| `--port` | `0` | `0` picks the first free port from 8080 upward |
-| `--traces-dir` | `traces` beside the exe | Where run traces are stored |
-| `--open` | `true` | Open a browser on startup (`--open=false` for headless) |
-
-### Alternative: run from source
-
-Useful when you are changing Go code and don't want to rebuild the exe.
+There is no wall clock. `Scheduler.currentTime` is a `uint64` logical tick that advances only to the
+timestamp of the event just popped. `time.Now()`, `time.Sleep()` and `math/rand` are banned from
+simulation code:
 
 ```bash
-# 1. Build the UI once (writes pkg/visualization/dist, which Go embeds)
-cd pkg/visualization && npm install && npm run build && cd ../..
-
-# 2. Start the scriptable server (fixed port, never opens a browser)
-go run ./cmd/server --port 8080 --traces-dir ./traces
+grep -rE "time\.Now|math/rand|go func" internal/raft internal/sim   # returns nothing
 ```
 
-Open **<http://localhost:8080>**.
+### 3. Ordering
 
-> If you change frontend code you must re-run `npm run build` before
-> restarting the server — Go embeds `dist/` at compile time, so the binary
-> keeps serving the last build until you rebuild.
-
-**Flags**
-
-| Flag | Default | Meaning |
-|------|---------|---------|
-| `--port` | `8080` | HTTP port |
-| `--traces-dir` | `./traces` | Where run traces and their sidecars are written. Also the directory the History page scans. |
-
-### Routes
-
-| Route | What it is |
-|-------|-----------|
-| `/` | Landing page |
-| `/monitor` | Live cluster view of the current run: 3D topology, log stream, health meters, node roster |
-| `/runner` | Configure faults, start/pause/resume/terminate a run, watch its console |
-| `/history` | Every run found in `--traces-dir` |
-| `/logs` | Trace debugger for the static `public/trace.json` |
-| `/logs/:runId` | Trace debugger for a specific stored run |
-
-### Frontend development
-
-Only needed if you're editing the UI and want hot reload.
-
-```bash
-# Terminal 1 — backend
-go run ./cmd/server --port 8080 --traces-dir ./traces
-
-# Terminal 2 — Vite dev server, proxies /api and the WebSocket to :8080
-cd pkg/visualization && npm run dev     # http://localhost:3000
-```
-
-The proxy target is pinned to `localhost:8080` in `vite.config.ts`. If you
-start the backend on another port, change it there too.
-
-### CLI only (no server, no browser)
-
-The simulator is fully usable headless — this is the original workflow and
-it still works with nothing else running.
-
-```bash
-# One deterministic run. Exit code is 1 if an invariant is violated.
-go run ./cmd/simulator simulate --seed 0x1234 --nodes 5 --events 1000 --output trace.jsonl
-
-# Sweep many seeds looking for failures
-go run ./cmd/simulator batch --seeds 10 --events 5000
-
-# Prove a recorded trace replays exactly
-go run ./cmd/simulator replay --input trace.jsonl
-
-# Shrink a failing trace to a minimal reproduction
-go run ./cmd/simulator minimize --input trace.jsonl --violation LeaderCompleteness
-
-# Convert a trace for the /logs debugger
-go run ./cmd/simulator export --input trace.jsonl --output pkg/visualization/public/trace.json
-```
-
-**Exit codes:** `0` = clean, `1` = invariant violation found (so it works in
-CI without parsing stdout).
-
-### Expected output
-
-```
-$ go run ./cmd/simulator simulate --seed 0xDEADBEEF --events 2000
-Simulation complete: 125 events processed
-VIOLATIONS FOUND: 1
-  - LeaderCompleteness: Follower has higher commit index than leader
-
-$ go run ./cmd/simulator replay --input trace.jsonl
-Loaded 125 events from trace.jsonl
-Replay OK: 125 events reproduced exactly
-
-$ go run ./cmd/simulator batch --seeds 8 --events 2000
-Batch run: 8 seeds, 2000 max events
-Batch complete: 8 runs
-Passed: 6, Failed: 2
-```
-
-Finding violations is the tool working, not the tool breaking. See
-[Known limitations](#known-limitations) for what the current default config
-does and does not tell you.
-
----
-
-## Verifying the install
-
-Run these in order. Each prints something you can check without judgement.
-
-```bash
-# 1. Everything compiles and the test suite is green
-go build ./... && go vet ./... && go test ./...
-
-# 2. THE core guarantee: same seed twice = byte-identical trace
-go run ./cmd/simulator simulate --seed 0xDEADBEEF --events 2000 --output /tmp/a.jsonl
-go run ./cmd/simulator simulate --seed 0xDEADBEEF --events 2000 --output /tmp/b.jsonl
-cmp /tmp/a.jsonl /tmp/b.jsonl && echo "DETERMINISM OK"
-
-# 3. A different seed must produce a different trace
-go run ./cmd/simulator simulate --seed 0xFEEDFACE --events 2000 --output /tmp/c.jsonl
-cmp -s /tmp/a.jsonl /tmp/c.jsonl && echo "BROKEN: seed is ignored" || echo "SEEDING OK"
-
-# 4. The HTTP API is alive (server must be running)
-curl -s localhost:8080/api/runs
-
-# 5. The strongest check: a run started from the WEB UI must produce the
-#    same trace as the CLI for the same seed. If this passes, the server
-#    and the browser have not perturbed the simulation in any way.
-go run ./cmd/simulator simulate --seed 0x1234 --nodes 5 --events 2000 --output /tmp/cli.jsonl
-curl -s -X POST localhost:8080/api/runs -H 'Content-Type: application/json'   -d '{"seed":"0x1234","nodes":5,"maxEvents":2000,"dropProbability":0,"maxDelayTicks":0,"stopOnViolation":true}'
-# wait for it to finish, then compare against the file named in tracePath:
-cmp /tmp/cli.jsonl traces/<runId>.jsonl && echo "UI RUN == CLI RUN"
-```
-
-For the UI, `docs/UI-RUBRIC.md` is a binary checklist covering both themes.
-
----
-
-## CLI Reference
-
-### `simulate` - Single Simulation
-
-```bash
-go run ./cmd/simulator simulate [flags]
-
-Flags:
-  --seed uint64           Random seed (default: 0x123456789ABCDEF)
-  --nodes int             Number of nodes (default: 5)
-  --events uint64         Max events to process (default: 10000)
-  --fault-config string   Fault config YAML file (optional)
-  --output string         Output trace file (default: trace.jsonl)
-```
-
-**Example:**
-```bash
-go run ./cmd/simulator simulate \
-  --seed 0xDEADBEEF \
-  --nodes 3 \
-  --events 5000 \
-  --fault-config configs/fault.yaml \
-  --output my_trace.jsonl
-```
-
-### `batch` - Multi-Seed Batch Run
-
-```bash
-go run ./cmd/simulator batch [flags]
-
-Flags:
-  --seeds int       Number of seeds (default: 100)
-  --events uint64   Max events per seed (default: 50000)
-  --output string   Output results JSON (default: results.json)
-```
-
-**Example:**
-```bash
-go run ./cmd/simulator batch --seeds 50 --events 10000 --output batch_results.json
-```
-
-Output: `results.json` with per-seed pass/fail and violation details.
-
-### `export` - Visualizer Export
-
-```bash
-go run ./cmd/simulator export [flags]
-
-Flags:
-  --input string   Input trace JSONL (default: trace.jsonl)
-  --output string  Output JSON for visualizer (default: ./pkg/visualization/public/trace.json)
-```
-
-### `minimize` - Trace Minimization (ddmin)
-
-```bash
-go run ./cmd/simulator minimize [flags]
-
-Flags:
-  --input string    Input trace JSONL (default: trace.jsonl)
-  --violation string Target invariant name (default: NoTwoLeadersSameTerm)
-  --output string   Output minimized trace (default: minimal_trace.jsonl)
-```
-
-**Algorithm:** Classic ddmin (Zeller 2002) — recursively removes chunks while preserving violation.
-
-```bash
-go run ./cmd/simulator minimize \
-  --input trace.jsonl \
-  --violation NoTwoLeadersSameTerm \
-  --output minimal.jsonl
-```
-
----
-
-## Core Concepts
-
-### Deterministic RNG
-
-**Algorithm:** xoshiro256++ (fast, 256-bit state) + splitmix64 seed derivation
+Every point where the code decides *what happens next* must be a **total** order, not an arbitrary
+one. The event queue is a binary heap with this comparator:
 
 ```go
-type DeterministicRNG struct {
-    s [4]uint64  // 256-bit state
-}
-
-func (r *DeterministicRNG) Split() *DeterministicRNG {
-    return NewRNG(r.Next())  // Derive independent sub-stream
-}
-```
-
-**Rule:** Every random decision calls `rng.Split()` for dedicated sub-stream. Same seed → same split tree → identical decisions.
-
-### Event Model
-
-```go
-type Event struct {
-    ID           uint64
-    LogicalTime  uint64      // NOT wall-clock
-    Kind         EventKind   // MessageArrival | TimerFire | NodeCrash | NodeRecover
-    TargetNode   NodeID
-    Payload      interface{} // Message | TimerID | CrashInfo
-}
-
-type EventKind uint8
-const (
-    EventMessageArrival EventKind = iota
-    EventTimerFire
-    EventNodeCrash
-    EventNodeRecover
-)
-```
-
-### Raft State Machine
-
-```go
-func Step(state NodeState, event Event) (NodeState, []Message)
-
-type NodeState struct {
-    NodeID       NodeID
-    Role         Role          // Follower | Candidate | Leader
-    CurrentTerm  uint64
-    VotedFor     NodeID
-    Log          []LogEntry
-    CommitIndex  uint64
-    LastApplied  uint64
-    NextIndex    map[NodeID]uint64
-    MatchIndex   map[NodeID]uint64
-    ElectionTimeout uint64
-    ElectionTimer   uint64
-    HeartbeatTimer  uint64
+func (q EventQueue) Less(i, j int) bool {
+    if q[i].LogicalTime != q[j].LogicalTime {
+        return q[i].LogicalTime < q[j].LogicalTime
+    }
+    return q[i].ID < q[j].ID          // ← the tie-break that makes it total
 }
 ```
 
-**Transitions:** Pure function `Step(state, event) → (newState, outMessages)`. Zero side effects.
+Many events land on the same logical tick. `ID` comes from a monotonic counter incremented on every
+enqueue, so ties break by *insertion order* — itself deterministic. The whole schedule becomes a
+pure function of the seed.
 
-### Fake Network
+### The bug that proves the point
 
-```go
-type FaultConfig struct {
-    Seed             uint64
-    DropProbability  float64      // Per-message drop chance
-    MaxDelayTicks    uint64       // Additional random delay
-    ClockSkew        map[NodeID]int64  // Per-node logical clock offset
-    CrashSchedule    []CrashEvent // Scheduled crash/recover
-}
-```
+Go deliberately randomizes map iteration order per process. Two places iterated maps to decide
+ordering:
 
-### Trace Format (JSONL)
+- `raft.handleStartElection` iterated `state.NextIndex` (a map) to fan out `RequestVote` messages.
+- `sim.ClusterState.getAllNodesInternal` iterated `c.Nodes` (a map) for the network-poll fan-out,
+  which assigns event IDs — so the tie-break itself became random.
 
-```json
-{
-  "event_id": 123,
-  "logical_time": 456,
-  "node_id": "n1",
-  "event_kind": "MessageArrival",
-  "event_detail": {"type": "AppendEntries", "from": "n2", ...},
-  "state_before": {...},
-  "state_after": {...},
-  "out_messages": [...],
-  "violations": []
-}
-```
+The result: the project's headline property was **false**, and no test existed to catch it. Both
+sites now iterate a `NodeID`-sorted slice, and `internal/sim/determinism_test.go` runs the same seed
+six times asserting every event header, `state_before` and `state_after` match — plus a negative
+test that different seeds *do* diverge, so the positive test can't pass vacuously.
+
+**The generalizable lesson:** in a deterministic simulator, any unordered container is a
+nondeterminism leak. Where maps remain (`FakeNetwork.pending`, `VotesReceived`) they are only ever
+read by key or counted, never iterated to decide order.
 
 ---
 
-## Visualizer
+## The RNG
 
-### Features
+`internal/sim/rng.go` — 68 lines, zero dependencies.
 
-| Component | Description |
-|-----------|-------------|
-| **Timeline** | Canvas-based scrubber with event markers, violation flags, keyboard navigation (←/→ step, Space play/pause) |
-| **ClusterView** | Grid of node cards: role badge, term, log length, commit index, timers, click to select |
-| **NodeDetail** | Full log entries, timers, NextIndex/MatchIndex, election/heartbeat timers |
-| **MessageFlow** | SVG arcs between nodes showing in-flight messages with type labels |
-| **InvariantPanel** | Live invariant status (safety/liveness), click violation to jump to event |
-| **StateDiff** | Expandable tree diff of state before/after event |
+```go
+type DeterministicRNG struct { s [4]uint64 }   // 256-bit state
 
-### Two ways in
-
-**Live** — start a run from `/runner` and watch it stream on `/monitor`.
-The backend pushes batched updates over a WebSocket; the run is a real
-simulation writing a real trace to `--traces-dir`.
-
-**Post-mortem** — open any stored run at `/logs/:runId` (History links
-straight there), or export a CLI trace and open `/logs`:
-
-```bash
-go run ./cmd/simulator simulate --seed 0x1234 --events 5000 --output trace.jsonl
-go run ./cmd/simulator export --input trace.jsonl --output pkg/visualization/public/trace.json
-# then open http://localhost:8080/logs
+func (r *DeterministicRNG) Seed(seed uint64) {
+    r.s[0] = seed
+    for i := 1; i < 4; i++ { r.s[i] = splitmix64(r.s[i-1]) }
+}
 ```
 
-### Debugger controls
+- **splitmix64** expands one 64-bit seed into the full 256-bit state. This matters: xoshiro's state
+  transition is linear, so a mostly-zero state produces visibly poor output for a while. splitmix64
+  has strong avalanche, so adjacent seeds (42, 43) give completely unrelated streams. It also means
+  `seed = 0` is safe — the all-zero state is xoshiro's fixed point.
+- **State transition** is canonical xoshiro256 (shift-XOR-rotate over four words).
+- **Output scrambler** is currently the `+` variant (`s[0] + s[3]`), not `++`. See
+  [Known limitations](#known-limitations).
 
-| Key | Action |
-|-----|--------|
-| `←` / `→` | Step backward/forward |
-| `Space` | Play/pause |
-| Click timeline | Jump to event |
-| Click a table row | Select that event |
-| Click a violation | Jump to the violating event |
-| Speed dropdown | 0.5x / 1x / 2x / 4x playback |
+### Stream splitting
 
-### Design system
+```go
+func (r *DeterministicRNG) Split() *DeterministicRNG { return NewRNG(r.Next()) }
+```
 
-Bauhaus / neo-brutalist, taken from the Stitch export in
-`stitch_mini_dst_visualizer_new.zip` (`bauhaus/DESIGN.md`). Full contract in
-[ADR 010](decisions/010-bauhaus-design-system.md); the theme token rules are
-in [ADR 011](decisions/011-theme-axis-and-landing-page.md).
+A child generator is seeded from one draw of the parent, then runs independently. Without this, a
+single shared stream would couple every subsystem: add one extra `Float64()` call in the network
+layer and every downstream timer value shifts, changing the trace for seed 42 and invalidating every
+stored reproduction seed.
 
-- **Tone:** technical, graphic, high contrast — "form follows function"
-- **Signature:** flat colour blocks with hard offset shadows; no blur, ever
-- **Colour:** warm paper `#f5f0e8`, ink `#1a1a1a`, accents yellow `#ffcc00`
-  (leader) / red `#e63b2e` (violation) / blue `#0055ff` (follower)
-- **Fonts:** Space Grotesk (display), Inter (body), JetBrains Mono (code) —
-  all self-hosted from `public/fonts`, so the app renders identically offline
-- **Radius:** `0` everywhere except pills
-- **Themes:** light and dark, toggled from the top-right control. The choice
-  persists in `localStorage` and beats the OS preference. Role colours are
-  identical in both themes because colour encodes data here, not mood.
+Splitting happens **per subsystem, at construction** — three streams:
 
-Colour is never the only signal — every coloured status also carries a text
-label, so the UI survives a monochrome screenshot or a colour-blind reader.
+```go
+rng := sim.NewRNG(seed)
+network   := sim.NewFakeNetwork(cfg.Faults, rng.Split())     // stream A: delay, drop
+faults    := sim.NewFaultInjector(cfg.Faults, rng.Split())   // stream B: drop, clock skew
+scheduler := sim.NewScheduler(..., rng, ...)                 // parent: election timeouts,
+                                                             // client-request target + interval
+```
+
+Sibling streams are seeded from consecutive parent outputs, but each child re-expands its seed
+through splitmix64 into a fresh 256-bit state, which destroys the correlation.
 
 ---
 
-## Project Structure
+## Raft scope
 
-```
-D:\Mini-DST\
-├── cmd/
-│   ├── simulator/          # CLI entry point
-│   │   └── main.go         # Commands: simulate, batch, replay, export, minimize
-│   └── server/             # HTTP + WebSocket server; embeds the built UI
-│       └── main.go         # Serves /api/* and the SPA (with history fallback)
-├── internal/
-│   ├── raft/              # Pure Raft state machine
-│   │   ├── state.go       # NodeState, LogEntry, Role
-│   │   ├── messages.go    # RequestVote, AppendEntries, RPC types
-│   │   ├── transitions.go # Step(state, event) → (state, outMsgs)
-│   │   ├── election.go    # Leader election logic
-│   │   ├── replication.go # Log replication logic
-│   │   └── config.go      # RaftConfig
-│   ├── sim/               # Simulation harness
-│   │   ├── scheduler.go   # Event queue, main loop
-│   │   ├── network.go     # FakeNetwork: delay, drop, reorder
-│   │   ├── rng.go         # DeterministicRNG (xoshiro256++)
-│   │   ├── fault.go       # FaultInjector + FaultConfig
-│   │   ├── recorder.go    # TraceEvent recorder (JSONL)
-│   │   ├── types.go       # Event, TraceEvent, ClusterState
-│   │   └── config.go      # SimConfig, FaultConfig
-│   ├── invariant/         # Invariant checking
-│   │   ├── checker.go     # InvariantChecker interface + registry
-│   │   ├── safety.go      # 4 safety invariants
-│   │   └── liveness.go    # 2 liveness invariants
-│   ├── minimize/          # Delta debugging (Phase 5)
-│   │   └── ddmin.go       # ddmin algorithm + trace replayer
-│   ├── batch/             # Batch runner
-│   │   └── runner.go      # Multi-seed runner
-│   ├── api/               # Run manager, REST handlers, WebSocket streaming
-│   ├── export/            # Trace -> visualizer JSON conversion
-│   └── config/            # Shared config types
-├── pkg/visualization/     # React visualizer (separate module)
-│   ├── src/
-│   │   ├── components/    # Timeline, ClusterView, MessageFlow, InvariantPanel,
-│   │   │                  #   StateDiff, NetworkTopology3D, ShaderBackground, LandingMotion
-│   │   ├── pages/         # Landing, Monitor, Runner, History, Logs
-│   │   ├── store/         # Zustand stores (trace, live run, runs list, theme)
-│   │   ├── hooks/         # usePlayback
-│   │   ├── types/         # TypeScript types matching Go trace
-│   │   └── utils/diff.ts  # JSON tree diff
-│   ├── public/trace.json  # Loaded trace (copied by export CLI)
-│   ├── package.json
-│   └── vite.config.ts
-├── configs/               # Fault injection YAML configs
-├── testdata/
-│   ├── traces/            # Golden traces for regression
-│   └── fault-configs/     # Test fault configs
-├── decisions/             # ADRs (8 architecture decisions)
-├── SPEC.md                # Complete architecture specification
-├── CLAUDE.md              # Project instructions
-├── PROGRESS.md            # Work ledger
-├── go.mod
-└── go.sum
-```
+`internal/raft`, ~700 lines. **Leader election + log replication.** Deliberately excluded (ADR 002):
+membership changes, log compaction/snapshots, persistence across restart, client-side redirect.
+
+**Events:** `MessageArrival`, `TimerFire`, `NodeCrash`, `NodeRecover`, `ClientRequest`
+**Messages:** `RequestVote`, `RequestVoteResp`, `AppendEntries`, `AppendEntriesResp`
+
+### Election
+
+- `TimerElection` fires → term++, vote for self, fan out `RequestVote` with `LastLogIndex`/`LastLogTerm`.
+- A voter grants iff the term is current, it hasn't already voted for someone else this term, **and**
+  the candidate's log is at least as up-to-date — higher last term wins, equal term means longer log
+  wins. That's the election restriction that makes leader completeness possible.
+- Grants accumulate in `VotesReceived`; on majority the node becomes leader, reinitializes
+  `NextIndex`/`MatchIndex`, and immediately sends `AppendEntries`.
+- Any message with a higher term demotes the receiver to follower first — the universal Raft rule.
+
+### Replication
+
+- The leader appends the client command to its own log at `currentTerm`.
+- The next heartbeat carries `PrevLogIndex`/`PrevLogTerm`, entries, and `LeaderCommit`.
+- On mismatch the follower returns `ConflictIndex`/`ConflictTerm`, letting the leader **back up by a
+  whole term rather than one index per round trip** (§5.3 of the Raft paper).
+- `UpdateCommitIndex` scans down for the highest `N` where a majority has `MatchIndex >= N` **and**
+  `log[N].Term == currentTerm`. That second condition is the Figure 8 safety rule: a leader may not
+  commit an entry from a previous term by counting replicas.
 
 ---
 
-## Configuration
+## Fault model
 
-### Fault Config YAML (`configs/fault.yaml`)
+ADR 003. Four fault kinds, all seeded and reproducible:
+
+| Fault | Mechanism |
+|---|---|
+| **Message drop** | `rng.Float64() < dropProbability` |
+| **Message delay** | `1 + rng.Uint64() % maxDelayTicks` logical ticks |
+| **Node crash / recover** | `NodeCrash` / `NodeRecover` events scheduled at configured ticks |
+| **Clock skew** | Fixed per-node offset added to `TimerFire` logical time |
+
+Explicitly excluded: Byzantine/corrupted messages, duplication, and partitions as a first-class
+concept. **Partitions are emergent** — a high drop probability between two halves of the cluster
+*is* a partition, and split votes appear naturally.
 
 ```yaml
-seed: 0x123456789ABCDEF
-drop_probability: 0.1          # 10% message drop
-max_delay_ticks: 50            # Max additional delay
+# configs/fault_test.yaml
+seed: 0xDEADBEEF
+drop_probability: 0.3
+max_delay_ticks: 50
 clock_skew:
   "n1": 0
   "n2": 10
   "n3": -5
 crash_schedule:
   - node: "n2"
+    crash_time: 500
+    recover_time: 1500
+  - node: "n3"
     crash_time: 1000
     recover_time: 2000
-  - node: "n3"
-    crash_time: 3000
-    recover_time: 0      # 0 = never recover
 ```
 
-### Cluster Config
+```bash
+go run ./cmd/simulator simulate -fault-config configs/fault_test.yaml -output faulty.jsonl
+```
 
-```yaml
-nodes: ["n1", "n2", "n3", "n4", "n5"]
-election_tick_min: 150
-election_tick_max: 300
-heartbeat_tick: 50
-max_inflight_msgs: 256
+Under 30% packet loss you get visible split votes — four simultaneous candidates in *different*
+terms, which `NoTwoLeadersSameTerm` correctly does **not** flag. Good evidence the checker
+discriminates rather than passing by absence of activity.
+
+---
+
+## Invariants
+
+`internal/invariantpkg`. Pluggable checkers behind two interfaces, registered once in
+`DefaultRegistry()` — which exists because five entry points (CLI, batch, minimizer, server, WASM)
+used to build the list by hand, and a test framework that quietly stops testing something is the
+worst failure mode it has.
+
+### Safety — evaluated after **every single event**
+
+| Checker | Asserts |
+|---|---|
+| `NoTwoLeadersSameTerm` | At most one leader per term (Raft's Election Safety) |
+| `LogMatching` | If two logs contain an entry with the same index and term, all preceding entries match |
+| `LeaderCompleteness` | No follower holds a higher commit index than the leader *(a proxy — see limitations)* |
+| `StateMachineSafety` | Over the common applied prefix, applied commands are identical across nodes |
+
+### Liveness — evaluated at end of run
+
+| Checker | Asserts |
+|---|---|
+| `EventualLeader` | A leader exists in the final state |
+| `EventualCommit` | The leader's entries have replicated to followers |
+
+Adding your own is one interface and one line:
+
+```go
+type InvariantChecker interface {
+    Name() string
+    Check(ClusterState) *InvariantViolation
+}
+
+registry.RegisterSafety(MyInvariant{})
 ```
 
 ---
 
-## Testing & Quality Gates
+## Trace format and replay
 
-### Run All Tests
+ADR 007. **JSON Lines** — one JSON object per line, streamed to disk as it's produced, so `jq`,
+`head` and `tail` all work natively and nothing has to be held in memory.
+
+```jsonc
+{
+  "event_id": 2266,
+  "logical_time": 1060,
+  "node_id": "n2",
+  "event_kind": 0,
+  "event_detail": { "From": "n3", "To": "n2", "Term": 109, "Type": 1,
+                    "Payload": { "VoteGranted": true, "VoterID": "n3" } },
+  "state_before": { … },
+  "state_after":  { … },
+  "out_messages": [ … ],
+  "violations":   [ { "InvariantName": "LeaderCompleteness", … } ]
+}
+```
+
+A `trace.meta.json` sidecar records the seed, cluster config and fault config, so a trace found on
+disk is self-describing and `replay`/`minimize` can auto-fill their flags.
+
+> **A real bug worth knowing about:** seeds routinely exceed 2⁵³ (the default is
+> `81985529216486895`), and JavaScript numbers are IEEE doubles — a bare JSON number would silently
+> corrupt the seed in the browser. The seed is serialized as a **quoted string**, with a test
+> asserting it stays quoted.
+
+**Replay fidelity.** `RunReplay` is a re-simulation *scripted by* the trace, not tape playback. With
+`dropProbability = 0` it reproduces the original exactly. With drops enabled it's approximate:
+dropped messages are never recorded at all, so replay can't distinguish "a drop happened here" from
+"nothing was scheduled here", and the RNG draw sequence diverges. The fix is a format change —
+recording drop decisions as explicit trace markers.
+
+---
+
+## Trace minimization (ddmin)
+
+`internal/minimize`. Delta debugging: given a failing trace and a predicate `does this subset still
+trigger violation X?`, repeatedly remove chunks and keep any removal that still fails, halving the
+chunk size when a full pass finds nothing removable.
 
 ```bash
-# Go tests
+go run ./cmd/simulator minimize -input trace.jsonl -violation LeaderCompleteness
+```
+
+Best measured result: **3,000 events → 1,266 (57.8% reduction)** while preserving the target
+violation. That's short of the original <100-event goal, for reasons documented honestly in
+[Known limitations](#known-limitations).
+
+---
+
+## Running in the browser (WebAssembly)
+
+The entire engine compiles to WebAssembly and runs **client-side with no backend**:
+
+```bash
+bash ./scripts/build-web.sh     # GOOS=js GOARCH=wasm → pkg/visualization/dist/
+```
+
+`internal/sim`, `internal/raft` and `internal/invariantpkg` are imported **unchanged**, so a seed
+produces the same trace in a browser tab as it does from the CLI.
+
+Why it works: the simulation is pure, deterministic, single-threaded and does no I/O — exactly the
+shape of program that belongs in WASM. Running it client-side means a public demo costs nothing per
+run, can't be abused to burn someone else's CPU, and needs no rate limiting or auth.
+
+This constraint shaped the code: you can't run a loop to completion in a browser without freezing
+the tab, which is why `Scheduler.Step()` was extracted out of `Scheduler.Run()`. The browser build
+drives the simulation in chunks and yields to the event loop between them — and because it's
+literally the same `Step`, the traces stay identical.
+
+The frontend selects its backend at build time through one indirection
+(`pkg/visualization/src/lib/backend.ts`), so nothing above that file knows whether it's talking to
+the Go server or to WASM:
+
+| Backend | Used by | Event ceiling |
+|---|---|---|
+| `server` | `mini-dst` binary, local dev | 5,000,000 |
+| `wasm` | Static/Vercel deployment | 40,000 (tab memory) |
+
+---
+
+## Project structure
+
+```
+cmd/
+  mini-dst/       Double-clickable entry point: server + embedded UI + browser launch
+  server/         Scriptable server (fixed port, no browser)
+  simulator/      CLI: simulate | batch | replay | export | minimize
+  wasm/           WebAssembly entry point (js/wasm build tag)
+  gensamples/     Generates sample runs for the static deployment's History page
+
+internal/
+  raft/           Pure Raft state machine. Zero dependencies on sim.
+  sim/            Scheduler, RNG, event queue, fake network, fault injector, recorder, run control
+  invariantpkg/   Safety + liveness checkers and the registry
+  batch/          Multi-seed runner and failure reporting
+  minimize/       Delta debugging (ddmin)
+  export/         Trace → visualizer JSON
+  tracefmt/       Shared human-readable event formatting (used by server AND wasm)
+  api/            REST + WebSocket server, run manager, history scanning
+  config/         Fault-config YAML loading
+
+pkg/visualization/  React + Vite + TypeScript console (embedded into the binary)
+decisions/          11 architecture decision records
+docs/               Spec, UI rubric, screenshots
+configs/            Fault-injection YAML fixtures
+```
+
+### API surface
+
+```
+POST /api/runs                  start a run
+GET  /api/runs                  list runs (live + scanned from disk)
+GET  /api/runs/{id}             run summary
+POST /api/runs/{id}/pause       pause
+POST /api/runs/{id}/resume      resume
+POST /api/runs/{id}/stop        stop
+GET  /api/runs/{id}/export      trace as JSON
+GET  /api/runs/{id}/stream      live WebSocket stream
+```
+
+**Concurrency model:** one goroutine per run, but the simulation inside it is still single-threaded.
+The live sink is a buffered channel with a **non-blocking send** — a slow browser drops telemetry
+batches rather than stalling the scheduler, and the persisted JSONL is always complete regardless.
+Authoritative event and violation counts are read from atomic counters on the recorder, because
+counting *delivered* events under-reported a fast run by around a third. Terminal messages go
+through a bounded-wait path instead, since a superseded batch is worthless but a `done` message is
+not.
+
+---
+
+## Testing
+
+```bash
+go vet ./...
 go test ./...
-
-# Visualizer type-check + build
-cd pkg/visualization && npm run build
 ```
 
-### Quality Gates (Per Phase)
+63 test functions across 17 files:
 
-| Phase | Gate |
-|-------|------|
-| **1 Raft** | All transitions tested; golden traces stable |
-| **2 Sim** | 100 runs same seed = identical traces; replay verified |
-| **3 Invariant** | Injected bugs caught; batch reports generated |
-| **4 Visualizer** | Loads trace, scrubs, shows diff, jumps to violation |
-| **5 Minimize** | 10k event trace → <100 events preserving violation |
+| Package | Covers |
+|---|---|
+| `internal/raft` | State transitions, election, replication (10 tests) |
+| `internal/sim` | RNG properties, determinism, run control, metadata (16 tests) |
+| `internal/invariantpkg` | Safety checkers against synthetic violation fixtures (7 tests) |
+| `internal/api` | Run lifecycle, publishing, SPA fallback, streaming (20 tests) |
+| `internal/tracefmt` | Event formatting (5 tests) |
+| `internal/config`, `internal/export`, `internal/batch` | Config loading, export shape, batch (5 tests) |
 
-### Golden Trace Regression
-
-```bash
-# 10 fixed seeds must replay byte-identically
-go test -run GoldenTraces ./internal/sim
-```
-
-### Property Testing (Raft)
-
-```bash
-go test -run Property ./internal/raft
-```
-
-### Visualizer E2E
-
-```bash
-cd pkg/visualization && npx playwright test
-```
-
-### Forbidden Patterns (Enforced by Code Review)
-
-- ❌ `math/rand` without seeding from our RNG
-- ❌ `time.Now()` or `time.Sleep()` in simulation code
-- ❌ Goroutines in simulation loop
-- ❌ Global mutable state
-- ❌ `interface{}` in hot paths (use generics/concrete types)
-- ❌ Ad-hoc error strings (use catalogued error codes)
-
----
-
-## Troubleshooting
-
-| Symptom | Cause | Fix |
-|---------|-------|-----|
-| `404 page not found` at `/` | The UI was never built, so `pkg/visualization/dist` is empty and there is nothing to embed | `cd pkg/visualization && npm run build`, then restart the server |
-| UI changes don't appear | Go embedded `dist/` at compile time | Re-run `npm run build`, then restart `cmd/server` |
-| `npm install` fails on peer deps | Pre-existing `vite` / `@vitejs/plugin-react` version mismatch | `npm install --legacy-peer-deps` |
-| Monitor says "No active run" after a page reload | The live stream lives in browser memory; a hard reload drops it | Start a new run, or open the finished one from History |
-| History is empty | `--traces-dir` points somewhere with no runs in it | Check the flag; the server prints the directory it is using on startup |
-| Port already in use | A previous server is still running | `mini-dst.exe` skips to the next free port automatically; for `cmd/server` pick another `--port` |
-| The app shows an old version of the UI | Go embedded a cached `dist` | `.uild.ps1` detects this and clears the build cache automatically; if building by hand, run `go clean -cache` |
-| Browser shows a different app on that port | Something else was already serving it | `mini-dst.exe` now probes the port first and moves on; check the URL in its banner |
-| Colours look inverted or washed out | A dark-mode browser extension is repainting the page | Disable it for localhost; the app has its own theme toggle in the top right |
-| The 3D topology is blank | WebGL is unavailable or blocklisted | The rest of the page still works; check `chrome://gpu` |
+The determinism test is the load-bearing one: same seed × 6 runs, compared field by field.
 
 ---
 
@@ -677,116 +694,107 @@ cd pkg/visualization && npx playwright test
 
 Written down rather than smoothed over.
 
-1. **Liveness violations are counted but not addressable.** They are tallied
-   at end-of-run and never attached to an individual `TraceEvent`. A run can
-   therefore report `status: failed` with a nonzero violation count while no
-   event in the exported trace carries a violation you can jump to. Safety
-   violations do not have this problem. Root cause is in
-   `internal/sim/scheduler.go`.
-2. **`eventCount` in the REST summary only lands when a run finishes.**
-   Polling `GET /api/runs/:id` mid-run reports `0`. Live progress comes over
-   the WebSocket instead. Not a correctness bug, but it will mislead anyone
-   scripting against the REST endpoint.
-3. **Rapid leadership churn under packet loss.** With drop probability above
-   roughly 2%, the default election timeouts produce continuous re-elections
-   and large safety-violation counts. This is a property of the configuration,
-   not proof of a Raft bug, and the invariant results under those settings
-   should not be read as a verdict on the implementation.
-4. **Replay under drop is approximate.** See ADR 003 and the PROGRESS.md
-   close-out for the exact boundary.
-5. **`minimize` does not reach the <100-event target** from a 10k-event
-   trace with current ddmin tuning. It does reliably shrink traces by ~50%
-   while preserving the target violation.
-6. **No Playwright E2E yet.** The UI is verified by hand against
-   `docs/UI-RUBRIC.md`.
-7. **Single-user tool.** The WebSocket accepts any origin and there is no
-   authentication. Do not expose the server beyond localhost.
+1. **Election timers ignore recent contact.** When an election timer fires, the node campaigns
+   unconditionally without checking whether it just heard from a leader — the sim schedules timeouts
+   as queue events, and `NodeState.ElectionTimer` is vestigial. This produces leadership churn far
+   faster than the 150–300 tick configuration should allow, and it's the main reason safety checkers
+   trip in ordinary runs. **This is the top open item.**
+2. **`LeaderCompleteness` is a proxy, not the real property.** Real Leader Completeness says an
+   entry committed in term T appears in the log of every leader of every later term — which requires
+   tracking history. The current check compares live commit indices, which can flag a legal state
+   (a freshly elected leader legitimately sits behind a caught-up follower for a few events). The
+   correct implementation tracks committed entries per term.
+3. **Liveness checks are final-state, not bounded-time.** `EventualLeader` asks "is there a leader at
+   the end", not "was one elected within N ticks". The `MaxTicks` parameter is passed and unused.
+4. **Liveness violations aren't addressable.** Because they're evaluated at end of run, they're
+   never attached to a `TraceEvent`, so the UI can count them but can't jump to them. Safety
+   violations don't have this problem.
+5. **ddmin under-performs.** It plateaus around 50% reduction. Two causes: a slice-aliasing bug in
+   the reduction step (`append(trace[:start], trace[end:]...)` writes into the input's own backing
+   array), and an algorithm that implements only the *complement* half of classic ddmin without
+   granularity increase. A structure-aware minimizer that removes causally closed subsets would go
+   much further.
+6. **Replay under packet loss is approximate.** See
+   [Trace format and replay](#trace-format-and-replay).
+7. **The RNG's output scrambler is xoshiro256`+`, not `++`** as ADR 006 claims. Consequence:
+   `xoshiro256+` has known weak linear complexity in its lowest three bits. `Float64()` uses the top
+   53 bits and is fine; `Intn()` and the modulo draws use the low bits, which is the weak case.
+   One-line fix. `Intn` also has textbook modulo bias (~2⁻⁶² at these ranges).
+8. **Drop probability is applied at two layers** (network and fault injector), so the effective rate
+   is ≈ `1-(1-p)²` rather than `p`. Deterministic and consistent, but the knob doesn't mean exactly
+   what its name says.
+9. **`GET /api/runs/:id` reports `eventCount: 0` mid-run** — it's only set at completion. Live
+   progress comes over the WebSocket.
+10. **The batch runner is sequential.** Seeds share no state whatsoever, so a worker pool would be
+    nearly free.
+11. **No Playwright E2E yet.** The UI is verified by hand against `docs/UI-RUBRIC.md`.
+12. **Single-user tool.** The WebSocket accepts any origin and there is no authentication. Don't
+    expose the server beyond localhost.
+
+### Things that were found and fixed
+
+The project's own tooling caught these in its codebase:
+
+- **Log replication had never run.** Quorum decisions were computed against a fabricated empty
+  config, making the majority threshold `0` — so a candidate became leader on the first vote and
+  `AppendEntries` went to nobody. Across thousands of events in the pre-existing trace, `commitIndex`
+  never advanced past 0. The system looked completely alive and was doing nothing.
+- **Determinism didn't hold** because of Go map iteration in two ordering-sensitive places.
+- **Terms incremented twice per election** — visible in old traces as leader terms always landing on
+  even numbers.
+- **The batch runner overwrote 9 of every 10 traces**, because filenames were built with
+  `string(rune(seed))`, which truncates a `uint64` into a single invalid code point.
+- **Replay crashed on every real trace**, because `Message.Payload` is `interface{}` and JSON decoded
+  it back as `map[string]interface{}`. Fixed with a discriminated `UnmarshalJSON`.
 
 ---
 
-## Architecture Decision Records
+## Design system
 
-All irreversible choices recorded in `decisions/`:
+The console follows a Bauhaus / neo-brutalist system (ADR 010): flat colour blocks, hard 4px offset
+shadows, zero border radius, and a monospace log stream on inverted ink.
+
+- **Typography** — Space Grotesk (display), Inter (body), JetBrains Mono (code and all numerics),
+  all self-hosted so the app renders identically offline.
+- **Colour** — warm paper `#f5f0e8`, ink `#1a1a1a`, accents yellow `#ffcc00`, red `#e63b2e`, blue
+  `#0055ff`. One accent per block.
+- **Themes** — a real light/dark axis built on three token families (ADR 011): *fixed* tokens where
+  colour encodes data rather than decoration (role and severity colours, terminal surfaces),
+  *themed* tokens for the paper/ink ramp, and *derived* tokens for shadows that invert for free.
+
+`docs/UI-RUBRIC.md` is a binary checklist that any frontend change is verified against, in both
+themes.
+
+---
+
+## Architecture decision records
+
+Every irreversible choice is recorded in [`decisions/`](decisions/):
 
 | ADR | Decision |
-|-----|----------|
-| [001](decisions/001-language-choice.md) | Go (core) + TypeScript/React/Vite (visualizer) |
-| [002](decisions/002-raft-scope.md) | Leader Election + Log Replication only |
-| [003](decisions/003-fault-model.md) | Drop, Delay, Crash/Recover + Clock Skew |
-| [004](decisions/004-visualizer-stack.md) | React + Vite + Zustand |
-| [005](decisions/005-extensibility-choice.md) | Seed Minimization (ddmin) |
-| [006](decisions/006-rng-algorithm.md) | xoshiro256++ + splitmix64 |
-| [007](decisions/007-trace-format.md) | JSONL streaming |
-| [008](decisions/008-invariant-set.md) | 4 safety + 2 liveness |
-
----
-
-## Extending the Framework
-
-### Adding a New Invariant
-
-1. Implement `InvariantChecker` in `internal/invariant/`
-2. Register in `invariantpkg.NewInvariantRegistry()`
-3. Add to batch runner
-
-### Adding a New Fault Type
-
-1. Extend `FaultConfig` in `internal/sim/config.go`
-2. Implement logic in `FaultInjector.MaybeMutate()`
-3. Update `FakeNetwork.Send()` if network-level
-
-### Adding a New Raft Feature
-
-1. Extend `NodeState` in `internal/raft/state.go`
-2. Add message types in `messages.go`
-3. Implement transitions in `transitions.go`
-4. Update invariants if needed
-
----
-
-## Troubleshooting
-
-### Common Issues
-
-| Issue | Solution |
-|-------|----------|
-| "Cannot find module '../store/traceStore'" | Run `npm install` in `pkg/visualization` |
-| Build fails with import cycles | Check `internal/invariantpkg` vs `internal/invariant` separation |
-| Visualizer shows "No Trace Loaded" | Run `export` CLI to generate `public/trace.json` |
-| Batch shows 0 passed | Check fault config — high drop/delay may prevent leader election |
-
-### Debugging Tips
-
-```bash
-# Debug single trace
-go run ./cmd/simulator simulate --seed 0x1234 --events 100 --output debug.jsonl
-cat debug.jsonl | head -5  # Inspect first events
-
-# Compare two runs same seed
-go run ./cmd/simulator simulate --seed 0x1234 --output t1.jsonl
-go run ./cmd/simulator simulate --seed 0x1234 --output t2.jsonl
-diff t1.jsonl t2.jsonl  # Should be identical
-
-# Verbose batch
-go run ./cmd/simulator batch --seeds 5 --events 1000 2>&1 | head -50
-```
+|---|---|
+| [001](decisions/001-language-choice.md) | Go + TypeScript/React |
+| [002](decisions/002-raft-scope.md) | Raft scope: election + replication only |
+| [003](decisions/003-fault-model.md) | Fault model: drop, delay, crash/recover, skew |
+| [004](decisions/004-visualizer-stack.md) | Visualizer: React + Vite + Zustand |
+| [005](decisions/005-extensibility-choice.md) | Extensibility: trace minimization |
+| [006](decisions/006-rng-algorithm.md) | RNG: xoshiro256 + splitmix64 |
+| [007](decisions/007-trace-format.md) | Trace format: streaming JSONL |
+| [008](decisions/008-invariant-set.md) | The invariant set |
+| [009](decisions/009-live-runner-architecture.md) | Live runner: Go backend + RunControl + WebSocket |
+| [010](decisions/010-bauhaus-design-system.md) | Bauhaus / neo-brutalist design system |
+| [011](decisions/011-theme-axis-and-landing-page.md) | Theme token architecture + landing page |
 
 ---
 
 ## License
 
-MIT License — see LICENSE file.
+[MIT](LICENSE)
 
 ---
 
-## Credits
+<div align="center">
 
-Inspired by:
-- **Antithesis** — Deterministic hypervisor-based testing
-- **MIT 6.824 / 6.5840** — Raft implementation and testing harness
-- **FoundationDB** — Simulation testing methodology
-- **TigerBeetle** — Deterministic simulation testing
+*Built with the conviction that a bug you can't reproduce isn't a bug report — it's a rumour.*
 
----
-
-**Mini DST Framework** — Making distributed systems bugs reproducible, investigable, and visualizable.
+</div>
