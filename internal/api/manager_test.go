@@ -8,7 +8,7 @@ import (
 
 func TestManager_StartRunReachesTerminalState(t *testing.T) {
 	dir := t.TempDir()
-	m := NewManager(dir)
+	m := newTestManager(t, dir)
 
 	summary, err := m.StartRun(StartRunRequest{
 		Seed: "12345", Nodes: 3, MaxEvents: 300, StopOnViolation: false,
@@ -39,7 +39,7 @@ func TestManager_StartRunReachesTerminalState(t *testing.T) {
 
 func TestManager_PauseThenResume(t *testing.T) {
 	dir := t.TempDir()
-	m := NewManager(dir)
+	m := newTestManager(t, dir)
 
 	summary, err := m.StartRun(StartRunRequest{Seed: "999", Nodes: 3, MaxEvents: 5000})
 	if err != nil {
@@ -72,7 +72,7 @@ func TestManager_PauseThenResume(t *testing.T) {
 
 func TestManager_StopMarksRunStopped(t *testing.T) {
 	dir := t.TempDir()
-	m := NewManager(dir)
+	m := newTestManager(t, dir)
 
 	summary, err := m.StartRun(StartRunRequest{Seed: "1", Nodes: 3, MaxEvents: 1_000_000})
 	if err != nil {
@@ -95,7 +95,7 @@ func TestManager_StopMarksRunStopped(t *testing.T) {
 
 func TestManager_StartRunWritesTraceFile(t *testing.T) {
 	dir := t.TempDir()
-	m := NewManager(dir)
+	m := newTestManager(t, dir)
 
 	summary, err := m.StartRun(StartRunRequest{Seed: "77", Nodes: 3, MaxEvents: 300})
 	if err != nil {

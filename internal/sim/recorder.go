@@ -2,6 +2,7 @@ package sim
 
 import (
 	"encoding/json"
+	"fmt"
 	"os"
 	"sync/atomic"
 
@@ -14,6 +15,7 @@ type Recorder struct {
 	file        *os.File
 	encoder     *json.Encoder
 	eventIndex  uint64
+	writeErr    error
 
 	// Atomic mirrors of the two counters above, so a reader on another
 	// goroutine (the HTTP/WebSocket layer) can report true totals without
@@ -50,7 +52,9 @@ func (r *Recorder) Record(ev TraceEvent) TraceEvent {
 	r.trace = append(r.trace, ev)
 
 	if r.encoder != nil {
-		r.encoder.Encode(ev)
+		if err := r.encoder.Encode(ev); err != nil && r.writeErr == nil {
+			r.writeErr = fmt.Errorf("writing trace event %d: %w", ev.EventID, err)
+		}
 	}
 	return ev
 }
@@ -79,11 +83,18 @@ func (r *Recorder) Violations() []invariantpkg.InvariantViolation {
 	return r.violationList
 }
 
+// Close closes the trace file. It returns the first write error of the run, so
+// a full disk is reported instead of leaving a silently truncated trace.
 func (r *Recorder) Close() error {
-	if r.file != nil {
-		return r.file.Close()
+	if r.file == nil {
+		return nil
 	}
-	return nil
+	err := r.file.Close()
+	r.file, r.encoder = nil, nil
+	if r.writeErr != nil {
+		return r.writeErr
+	}
+	return err
 }
 
 func (r *Recorder) HasViolation(name string) bool {

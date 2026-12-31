@@ -35,7 +35,7 @@ import (
 
 // Limits. These protect the visitor's own tab, not a server — every event
 // retains a full before/after state snapshot, so memory, not CPU, is the
-// binding constraint. 40k events is roughly 40-60 MB of trace.
+// binding constraint. 40k events is roughly 60-110 MB of trace.
 const (
 	maxEventsCeiling = 40000
 	minNodes         = 3
@@ -145,6 +145,7 @@ func createRun(_ js.Value, args []js.Value) interface{} {
 		DropProbability float64 `json:"dropProbability"`
 		MaxDelayTicks   int     `json:"maxDelayTicks"`
 		StopOnViolation bool    `json:"stopOnViolation"`
+		InjectBug       string  `json:"injectBug"`
 	}
 	if err := json.Unmarshal([]byte(args[0].String()), &req); err != nil {
 		return fail("invalid config: " + err.Error())
@@ -179,6 +180,10 @@ func createRun(_ js.Value, args []js.Value) interface{} {
 		},
 		MaxEvents:       uint64(maxEvents),
 		StopOnViolation: req.StopOnViolation,
+		InjectedBug:     req.InjectBug,
+	}
+	if _, err := sim.BugStep(req.InjectBug); err != nil {
+		return fail(err.Error())
 	}
 	for i := 0; i < nodes; i++ {
 		cfg.Cluster.Nodes[i] = raft.NodeID(fmt.Sprintf("n%d", i+1))

@@ -38,6 +38,10 @@ func writeJSON(w http.ResponseWriter, status int, v interface{}) {
 }
 
 func (s *Server) handleStartRun(w http.ResponseWriter, r *http.Request) {
+	if !sameSite(r) {
+		http.Error(w, "cross-site request refused", http.StatusForbidden)
+		return
+	}
 	var req StartRunRequest
 	if err := json.NewDecoder(r.Body).Decode(&req); err != nil {
 		http.Error(w, err.Error(), http.StatusBadRequest)

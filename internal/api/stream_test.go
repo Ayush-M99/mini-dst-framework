@@ -10,7 +10,7 @@ import (
 )
 
 func TestStream_DeliversBatchAndDoneOverWebSocket(t *testing.T) {
-	srv := NewServer(NewManager(t.TempDir()))
+	srv := NewServer(newTestManager(t, t.TempDir()))
 	ts := httptest.NewServer(srv)
 	defer ts.Close()
 
@@ -47,7 +47,7 @@ func TestStream_DeliversBatchAndDoneOverWebSocket(t *testing.T) {
 }
 
 func TestStream_UnknownRunIs404(t *testing.T) {
-	srv := NewServer(NewManager(t.TempDir()))
+	srv := NewServer(newTestManager(t, t.TempDir()))
 	ts := httptest.NewServer(srv)
 	defer ts.Close()
 

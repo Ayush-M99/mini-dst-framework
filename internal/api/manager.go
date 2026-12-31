@@ -4,6 +4,7 @@ import (
 	cryptorand "crypto/rand"
 	"encoding/binary"
 	"fmt"
+	"log"
 	"path/filepath"
 	"sort"
 	"strconv"
@@ -22,6 +23,13 @@ import (
 // thousands of stale counters before catching up to the truth.
 const replayBufferSize = 120
 
+// Upper bounds on one run. The event limit matches the console's; without
+// them a single bad request can exhaust memory.
+const (
+	maxNodes        = 99
+	maxEventsPerRun = 5_000_000
+)
+
 type managedRun struct {
 	mu         sync.Mutex
 	summary    RunSummary
@@ -34,7 +42,10 @@ type managedRun struct {
 	// events under load.
 	recorder *sim.Recorder
 
+	finished bool // guarded by mu
+
 	subsMu sync.Mutex
+	closed bool // no more messages will come; guarded by subsMu
 	subs   map[chan Message]struct{}
 	replay []Message
 }
@@ -46,7 +57,11 @@ func (r *managedRun) subscribe() (chan Message, []Message) {
 	// live telemetry dropping a superseded batch is strictly better than
 	// queueing it — a deep buffer just converts backlog into displayed lag.
 	ch := make(chan Message, 16)
-	r.subs[ch] = struct{}{}
+	if r.closed {
+		close(ch) // the replay already ends with "done"
+	} else {
+		r.subs[ch] = struct{}{}
+	}
 	replay := make([]Message, len(r.replay))
 	copy(replay, r.replay)
 	return ch, replay
@@ -83,6 +98,11 @@ func (r *managedRun) broadcast(msg Message) {
 func (r *managedRun) broadcastFinal(msg Message) {
 	r.subsMu.Lock()
 	defer r.subsMu.Unlock()
+	r.broadcastFinalLocked(msg)
+}
+
+// broadcastFinalLocked is broadcastFinal for a caller that holds r.subsMu.
+func (r *managedRun) broadcastFinalLocked(msg Message) {
 	r.replay = append(r.replay, msg)
 	if len(r.replay) > replayBufferSize {
 		r.replay = r.replay[len(r.replay)-replayBufferSize:]
@@ -100,10 +120,21 @@ type Manager struct {
 	runs      map[string]*managedRun
 	tracesDir string
 	nextID    uint64
+	running   sync.WaitGroup
 }
 
 func NewManager(tracesDir string) *Manager {
 	return &Manager{runs: make(map[string]*managedRun), tracesDir: tracesDir}
+}
+
+// StopAll stops every run and waits until each has finished writing its files.
+func (m *Manager) StopAll() {
+	m.mu.Lock()
+	for _, run := range m.runs {
+		run.control.Stop()
+	}
+	m.mu.Unlock()
+	m.running.Wait()
 }
 
 func (m *Manager) get(id string) (*managedRun, bool) {
@@ -121,6 +152,13 @@ func (m *Manager) StartRun(req StartRunRequest) (*RunSummary, error) {
 	maxEvents := req.MaxEvents
 	if maxEvents == 0 {
 		maxEvents = 10000
+	}
+
+	if nodes > maxNodes {
+		return nil, fmt.Errorf("nodes must be at most %d, got %d", maxNodes, nodes)
+	}
+	if maxEvents > maxEventsPerRun {
+		return nil, fmt.Errorf("maxEvents must be at most %d, got %d", uint64(maxEventsPerRun), maxEvents)
 	}
 
 	seed, err := resolveSeed(req.Seed)
@@ -143,6 +181,13 @@ func (m *Manager) StartRun(req StartRunRequest) (*RunSummary, error) {
 		},
 		MaxEvents:       maxEvents,
 		StopOnViolation: req.StopOnViolation,
+		InjectedBug:     req.InjectBug,
+	}
+	if _, err := sim.BugStep(req.InjectBug); err != nil {
+		return nil, err
+	}
+	if err := cfg.Faults.Validate(); err != nil {
+		return nil, err
 	}
 	for i := 0; i < nodes; i++ {
 		cfg.Cluster.Nodes[i] = raft.NodeID(fmt.Sprintf("n%d", i+1))
@@ -170,9 +215,13 @@ func (m *Manager) StartRun(req StartRunRequest) (*RunSummary, error) {
 	m.runs[id] = run
 	m.mu.Unlock()
 
-	go m.runScheduler(run, cfg, tracePath)
+	summaryCopy := run.summary // before the run starts changing it
+	m.running.Add(1)
+	go func() {
+		defer m.running.Done()
+		m.runScheduler(run, cfg, tracePath)
+	}()
 
-	summaryCopy := run.summary
 	return &summaryCopy, nil
 }
 
@@ -200,9 +249,14 @@ func (m *Manager) runScheduler(run *managedRun, cfg config.SimConfig, tracePath 
 
 	recorder, err := sim.NewRecorder(tracePath, true)
 	if err != nil {
+		log.Printf("run %s: cannot create trace: %v", run.summary.ID, err)
+		finishedAt := time.Now()
 		run.mu.Lock()
+		run.finished = true
 		run.summary.Status = StatusFailed
+		run.summary.FinishedAt = &finishedAt
 		run.mu.Unlock()
+		run.finishStream(Message{Type: "done", Status: StatusFailed})
 		return
 	}
 	defer recorder.Close()
@@ -258,6 +312,10 @@ func (m *Manager) runScheduler(run *managedRun, cfg config.SimConfig, tracePath 
 	close(sink)
 	<-consumerDone
 
+	if err := recorder.Close(); err != nil {
+		log.Printf("run %s: trace is incomplete: %v", run.summary.ID, err)
+	}
+
 	violations := recorder.Violations()
 	stopped := run.control.IsStopped()
 
@@ -272,6 +330,9 @@ func (m *Manager) runScheduler(run *managedRun, cfg config.SimConfig, tracePath 
 	run.summary.Status = status
 	finishedAt := time.Now()
 	run.summary.FinishedAt = &finishedAt
+	run.finished = true
+	// The live sink drops events under load; the recorder has all of them.
+	run.trace = recorder.Trace()
 	run.summary.EventCount = len(run.trace)
 	run.summary.ViolationCount = len(violations)
 	eventCount, violationCount := run.summary.EventCount, run.summary.ViolationCount
@@ -284,13 +345,35 @@ func (m *Manager) runScheduler(run *managedRun, cfg config.SimConfig, tracePath 
 
 	// The authoritative totals ride on this message; the client trusts them
 	// over its own running tally, which can have missed dropped batches.
-	run.broadcastFinal(Message{Type: "done", Status: status, EventCount: eventCount, ViolationCount: violationCount})
-	run.subsMu.Lock()
-	for ch := range run.subs {
+	run.finishStream(Message{Type: "done", Status: status, EventCount: eventCount, ViolationCount: violationCount})
+}
+
+// finishStream sends the run's last message and ends every subscription. Both
+// happen under one lock: a client subscribing in between would otherwise wait
+// for messages that never come.
+func (r *managedRun) finishStream(done Message) {
+	r.subsMu.Lock()
+	defer r.subsMu.Unlock()
+	r.broadcastFinalLocked(done)
+	for ch := range r.subs {
 		close(ch)
 	}
-	run.subs = make(map[chan Message]struct{})
-	run.subsMu.Unlock()
+	r.subs = make(map[chan Message]struct{})
+	r.closed = true
+}
+
+// setStatus applies a pause or resume and reports whether it took effect. A run
+// that is over, or on its way there, keeps its final status: a late click used
+// to turn a finished run into a "paused" one for good.
+func (r *managedRun) setStatus(status RunStatus, apply func()) bool {
+	r.mu.Lock()
+	defer r.mu.Unlock()
+	if r.finished || r.control.IsStopped() {
+		return false
+	}
+	apply()
+	r.summary.Status = status
+	return true
 }
 
 func (m *Manager) Pause(id string) error {
@@ -298,10 +381,9 @@ func (m *Manager) Pause(id string) error {
 	if !ok {
 		return fmt.Errorf("run %q not found", id)
 	}
-	run.control.Pause()
-	run.mu.Lock()
-	run.summary.Status = StatusPaused
-	run.mu.Unlock()
+	if !run.setStatus(StatusPaused, run.control.Pause) {
+		return nil
+	}
 	run.publishSnapshot(StatusPaused)
 	return nil
 }
@@ -311,10 +393,9 @@ func (m *Manager) Resume(id string) error {
 	if !ok {
 		return fmt.Errorf("run %q not found", id)
 	}
-	run.control.Resume()
-	run.mu.Lock()
-	run.summary.Status = StatusRunning
-	run.mu.Unlock()
+	if !run.setStatus(StatusRunning, run.control.Resume) {
+		return nil
+	}
 	run.publishSnapshot(StatusRunning)
 	return nil
 }
@@ -388,7 +469,17 @@ func (m *Manager) GetSummary(id string) (RunSummary, bool) {
 	}
 	run.mu.Lock()
 	defer run.mu.Unlock()
-	return run.summary, true
+	return run.currentSummaryLocked(), true
+}
+
+// currentSummaryLocked fills in live counts while the run is executing. Caller
+// must hold r.mu.
+func (r *managedRun) currentSummaryLocked() RunSummary {
+	s := r.summary
+	if !r.finished {
+		s.EventCount, s.ViolationCount = r.liveCountsLocked()
+	}
+	return s
 }
 
 func (m *Manager) ListRuns() ([]RunSummary, error) {
@@ -401,7 +492,7 @@ func (m *Manager) ListRuns() ([]RunSummary, error) {
 	active := make(map[string]RunSummary, len(m.runs))
 	for id, run := range m.runs {
 		run.mu.Lock()
-		active[id] = run.summary
+		active[id] = run.currentSummaryLocked()
 		run.mu.Unlock()
 	}
 	m.mu.Unlock()
@@ -418,11 +509,11 @@ func (m *Manager) ListRuns() ([]RunSummary, error) {
 	}
 
 	sort.Slice(out, func(i, j int) bool {
-		if out[i].FinishedAt == nil {
-			return true
-		}
-		if out[j].FinishedAt == nil {
-			return false
+		if out[i].FinishedAt == nil || out[j].FinishedAt == nil {
+			if out[i].FinishedAt == nil && out[j].FinishedAt == nil {
+				return out[i].ID > out[j].ID
+			}
+			return out[i].FinishedAt == nil
 		}
 		return out[i].FinishedAt.After(*out[j].FinishedAt)
 	})

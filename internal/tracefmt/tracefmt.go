@@ -52,6 +52,7 @@ type NodeSnapshot struct {
 	CurrentTerm uint64
 	CommitIndex uint64
 	LogLen      int
+	Crashed     bool
 	Valid       bool
 }
 
@@ -63,6 +64,7 @@ func DecodeSnapshot(raw json.RawMessage) NodeSnapshot {
 		Role        int
 		CurrentTerm uint64
 		CommitIndex uint64
+		Crashed     bool
 		Log         []json.RawMessage
 	}
 	if json.Unmarshal(raw, &s) != nil {
@@ -73,6 +75,7 @@ func DecodeSnapshot(raw json.RawMessage) NodeSnapshot {
 		CurrentTerm: s.CurrentTerm,
 		CommitIndex: s.CommitIndex,
 		LogLen:      len(s.Log),
+		Crashed:     s.Crashed,
 		Valid:       true,
 	}
 }
@@ -146,6 +149,19 @@ func DescribeMessage(m raft.Message) string {
 func LogLine(ev sim.TraceEvent, before, after NodeSnapshot) string {
 	prefix := fmt.Sprintf("[t=%04d] %s", ev.LogicalTime, ev.NodeID)
 
+	switch ev.EventKind {
+	case sim.EventNodeCrash:
+		return prefix + " CRASHED"
+	case sim.EventMessageArrival:
+		// A crashed node ignores everything but its own recovery.
+		if after.Crashed {
+			var m raft.Message
+			if json.Unmarshal(ev.EventDetail, &m) == nil {
+				return fmt.Sprintf("%s is down, lost %s", prefix, DescribeMessage(m))
+			}
+		}
+	}
+
 	// A role change is the most important thing that can happen to a node,
 	// so it wins over whatever triggered it.
 	if before.Valid && after.Valid && before.Role != after.Role {
@@ -169,8 +185,6 @@ func LogLine(ev sim.TraceEvent, before, after NodeSnapshot) string {
 				MsgTypeName(ev.OutMessages[0].Type), len(ev.OutMessages))
 		}
 		return prefix + " timeout"
-	case sim.EventNodeCrash:
-		return prefix + " CRASHED"
 	case sim.EventNodeRecover:
 		return prefix + " recovered"
 	case sim.EventClientRequest:

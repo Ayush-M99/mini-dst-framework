@@ -1,6 +1,7 @@
 package config
 
 import (
+	"fmt"
 	"os"
 
 	"gopkg.in/yaml.v3"
@@ -28,6 +29,10 @@ type SimConfig struct {
 	MaxEvents       uint64
 	StopOnViolation bool
 	OutputPath      string
+
+	// InjectedBug names a deliberate Raft bug to run with (see sim.BugNames).
+	// Empty means the real implementation.
+	InjectedBug string
 }
 
 // faultConfigYAML mirrors the on-disk schema (snake_case, a bare hex/int
@@ -75,5 +80,38 @@ func LoadFaultConfig(path string) (FaultConfig, error) {
 			RecoverTime: ce.RecoverTime,
 		}
 	}
-	return fc, nil
+	return fc, fc.Validate()
+}
+
+// Validate rejects settings that would silently do something other than what
+// was asked for.
+func (fc FaultConfig) Validate() error {
+	if !(fc.DropProbability >= 0 && fc.DropProbability <= 1) {
+		return fmt.Errorf("drop probability must be between 0 and 1, got %v", fc.DropProbability)
+	}
+	for _, ce := range fc.CrashSchedule {
+		if ce.RecoverTime != 0 && ce.RecoverTime <= ce.CrashTime {
+			return fmt.Errorf("node %s: recover_time %d must be after crash_time %d (or 0 to stay down)", ce.NodeID, ce.RecoverTime, ce.CrashTime)
+		}
+	}
+	return nil
+}
+
+// ValidateNodes checks that every node a fault refers to is in the cluster.
+func (fc FaultConfig) ValidateNodes(nodes []raft.NodeID) error {
+	known := make(map[raft.NodeID]bool, len(nodes))
+	for _, n := range nodes {
+		known[n] = true
+	}
+	for n := range fc.ClockSkew {
+		if !known[n] {
+			return fmt.Errorf("clock_skew names node %q, which is not in the cluster", n)
+		}
+	}
+	for _, ce := range fc.CrashSchedule {
+		if !known[ce.NodeID] {
+			return fmt.Errorf("crash_schedule names node %q, which is not in the cluster", ce.NodeID)
+		}
+	}
+	return nil
 }

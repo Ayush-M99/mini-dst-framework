@@ -29,7 +29,7 @@ func splitmix64(z uint64) uint64 {
 }
 
 func (r *DeterministicRNG) Next() uint64 {
-	result := r.s[0] + r.s[3]
+	result := bits.RotateLeft64(r.s[0]+r.s[3], 23) + r.s[0] // the "++" scrambler
 	t := r.s[1] << 17
 	r.s[2] ^= r.s[0]
 	r.s[3] ^= r.s[1]

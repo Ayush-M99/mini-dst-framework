@@ -30,6 +30,9 @@ type RunMetadata struct {
 	MaxDelayTicks   uint64           `json:"max_delay_ticks"`
 	ClockSkew       map[string]int64 `json:"clock_skew,omitempty"`
 	CrashSchedule   []CrashEventMeta `json:"crash_schedule,omitempty"`
+	// InjectedBug names the deliberate Raft bug the run used, if any. A replay
+	// has to run the same broken state machine to reproduce the trace.
+	InjectedBug string `json:"injected_bug,omitempty"`
 }
 
 type CrashEventMeta struct {
@@ -100,5 +103,6 @@ func BuildRunMetadata(cfg config.SimConfig, faultConfigPath string) RunMetadata 
 		MaxDelayTicks:   cfg.Faults.MaxDelayTicks,
 		ClockSkew:       clockSkew,
 		CrashSchedule:   crashSchedule,
+		InjectedBug:     cfg.InjectedBug,
 	}
 }

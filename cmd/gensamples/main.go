@@ -32,6 +32,7 @@ type sampleConfig struct {
 	DropProbability float64 `json:"dropProbability"`
 	MaxDelayTicks   int     `json:"maxDelayTicks"`
 	StopOnViolation bool    `json:"stopOnViolation"`
+	InjectBug       string  `json:"injectBug,omitempty"`
 }
 
 type sampleRun struct {
@@ -62,9 +63,8 @@ var specs = []sampleConfig{
 	{Seed: "0xA", Nodes: 5, MaxEvents: 500, DropProbability: 0, MaxDelayTicks: 0, StopOnViolation: false},
 	{Seed: "0xC", Nodes: 3, MaxEvents: 500, DropProbability: 0, MaxDelayTicks: 0, StopOnViolation: false},
 
-	// Longer horizons and injected faults. These find violations, which is
-	// the entire point of the tool — see the README's Known limitations for
-	// why leadership churn dominates once packet loss is non-trivial.
+	// Longer horizons and injected faults. These pass as well: loss and delay
+	// cost Raft time, never correctness.
 	{Seed: "0xC0FFEE", Nodes: 5, MaxEvents: 6000, DropProbability: 0.01, MaxDelayTicks: 2, StopOnViolation: false},
 	{Seed: "0xDEADBEEF", Nodes: 5, MaxEvents: 5000, DropProbability: 0.02, MaxDelayTicks: 0, StopOnViolation: false},
 	{Seed: "0x123456789ABCDEF", Nodes: 7, MaxEvents: 6000, DropProbability: 0.03, MaxDelayTicks: 6, StopOnViolation: false},
@@ -72,6 +72,12 @@ var specs = []sampleConfig{
 	{Seed: "0x99", Nodes: 9, MaxEvents: 8000, DropProbability: 0.02, MaxDelayTicks: 3, StopOnViolation: false},
 	{Seed: "0x314159", Nodes: 5, MaxEvents: 6000, DropProbability: 0.08, MaxDelayTicks: 0, StopOnViolation: false},
 	{Seed: "0xBADF00D", Nodes: 3, MaxEvents: 3500, DropProbability: 0.15, MaxDelayTicks: 10, StopOnViolation: true},
+
+	// Raft with a bug planted in it (sim.BugNames), on a slow network. These
+	// fail, which is how a visitor sees that the invariants really look.
+	{Seed: "0x123456789ABCDF8", Nodes: 5, MaxEvents: 3000, DropProbability: 0.1, MaxDelayTicks: 250, StopOnViolation: true, InjectBug: "stale-votes"},
+	{Seed: "0x123456789ABCDFD", Nodes: 5, MaxEvents: 3000, DropProbability: 0.1, MaxDelayTicks: 250, StopOnViolation: true, InjectBug: "blind-vote"},
+	{Seed: "0x123456789ABCE67", Nodes: 5, MaxEvents: 3000, DropProbability: 0.1, MaxDelayTicks: 250, StopOnViolation: true, InjectBug: "truncate-always"},
 }
 
 func main() {
@@ -144,6 +150,7 @@ func execute(spec sampleConfig, seed uint64) (events, violations int) {
 		},
 		MaxEvents:       uint64(spec.MaxEvents),
 		StopOnViolation: spec.StopOnViolation,
+		InjectedBug:     spec.InjectBug,
 	}
 	for i := 0; i < spec.Nodes; i++ {
 		cfg.Cluster.Nodes[i] = raft.NodeID(fmt.Sprintf("n%d", i+1))

@@ -14,6 +14,12 @@ func (e EventualLeader) Name() string {
 }
 
 func (e EventualLeader) Check(cluster ClusterState, maxTicks uint64) *InvariantViolation {
+	// With a clock, being between leaders at the instant the run ends is not a
+	// failure; being without one for longer than the bound is.
+	if clock, ok := cluster.(ProgressClock); ok && clock.LeaderlessTicks() <= e.MaxTicks {
+		return nil
+	}
+
 	hasLeader := false
 	for _, node := range cluster.AllNodes() {
 		if node.Role() == int(raft.RoleLeader) {
@@ -47,6 +53,17 @@ func (e EventualCommit) Name() string {
 }
 
 func (e EventualCommit) Check(cluster ClusterState, maxTicks uint64) *InvariantViolation {
+	if clock, ok := cluster.(ProgressClock); ok {
+		if clock.CommitStalledTicks() <= e.MaxTicks {
+			return nil
+		}
+		return &InvariantViolation{
+			InvariantName: e.Name(),
+			Message:       "Entries not committed within bounded time",
+			NodeStates:    captureStates(cluster),
+		}
+	}
+
 	var leader NodeState
 	for _, node := range cluster.AllNodes() {
 		if node.Role() == int(raft.RoleLeader) {

@@ -67,6 +67,27 @@ type NodeState interface {
 	MatchIndex() map[string]uint64
 }
 
+// CommitHistory is implemented by clusters that remember every entry ever
+// committed. Checkers use it when it is there; without it they can only
+// compare the nodes' current states.
+type CommitHistory interface {
+	CommittedEntries() []CommittedEntry
+}
+
+// CommittedEntry is a log entry plus the term in which it was first seen
+// committed.
+type CommittedEntry struct {
+	LogEntry
+	CommitTerm uint64
+}
+
+// ProgressClock is implemented by clusters that track how long the system has
+// gone without progress while a majority of nodes was up.
+type ProgressClock interface {
+	LeaderlessTicks() uint64
+	CommitStalledTicks() uint64
+}
+
 type LogEntry struct {
 	Index   uint64
 	Term    uint64
@@ -79,6 +100,11 @@ type InvariantViolation struct {
 	EventIndex    uint64
 	NodeStates    map[string]interface{}
 }
+
+// DefaultLivenessBound is how many logical ticks the cluster may go without
+// progress before that counts as a violation: ten times the longest default
+// election timeout (300).
+const DefaultLivenessBound = 3000
 
 // DefaultRegistry returns the standard invariant set: four safety checks run
 // after every event, two liveness checks run at end of run.
@@ -94,7 +120,7 @@ func DefaultRegistry() *InvariantRegistry {
 	r.RegisterSafety(LogMatching{})
 	r.RegisterSafety(LeaderCompleteness{})
 	r.RegisterSafety(StateMachineSafety{})
-	r.RegisterLiveness(EventualLeader{MaxTicks: 10000})
-	r.RegisterLiveness(EventualCommit{MaxTicks: 10000})
+	r.RegisterLiveness(EventualLeader{MaxTicks: DefaultLivenessBound})
+	r.RegisterLiveness(EventualCommit{MaxTicks: DefaultLivenessBound})
 	return r
 }

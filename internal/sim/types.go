@@ -31,6 +31,10 @@ type Event struct {
 	TargetNode   raft.NodeID
 	Payload      interface{}
 	CauseEventID uint64
+
+	// timerGen identifies which arming of the node's timer this event belongs
+	// to. A timer that was re-armed or cancelled since is stale and ignored.
+	timerGen uint64
 }
 
 type CrashInfo struct {
@@ -58,6 +62,8 @@ type PendingMessage struct {
 
 type ClusterState struct {
 	Nodes map[raft.NodeID]*raft.NodeState
+
+	history progress
 }
 
 func NewClusterState(config raft.RaftConfig) *ClusterState {

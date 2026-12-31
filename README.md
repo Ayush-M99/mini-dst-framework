@@ -111,7 +111,7 @@ internet, renders identically offline.
 
 ### Monitor — watch a run stream live
 
-400,000 events executed in a few seconds, streaming over WebSocket: 3D network topology with
+A long run executing live, streaming over WebSocket: 3D network topology with
 animated packets, per-node roles, live counters, and a readable log tail.
 
 ![Monitor page](docs/screenshots/monitor.jpg)
@@ -132,9 +132,10 @@ and after, and the result of every invariant check.
 
 ### …and jump straight to the violation
 
-Filter to errors and the 2,267-event trace collapses to the one event that broke a safety property —
-here `LeaderCompleteness` tripping at logical tick 1060 on node `n2`, with the exact
-`RequestVoteResp` payload that caused it.
+Filter to errors and the trace collapses to the one event that broke a safety property, with the
+exact message that caused it. (Screenshot from before the fixes in
+[ADR 012](decisions/012-correctness-fixes.md). To get a violation now, pick a **Planted Bug** in the
+Runner.)
 
 ![Invariant violation](docs/screenshots/violation.jpg)
 
@@ -186,12 +187,32 @@ go run ./cmd/simulator simulate -seed 42 -nodes 5 -events 3000 -output trace.jso
 ```
 
 ```
-Simulation complete: 2267 events processed
-VIOLATIONS FOUND: 1
-  - LeaderCompleteness: Follower has higher commit index than leader
+Simulation complete: 3000 events processed
+No violations found
 ```
 
-Exit code `1` means a violation was found — that's the tool working, not crashing.
+### See it catch a bug
+
+Correct Raft gives the invariants nothing to find, so the tool can also run Raft with a classic
+mistake planted in it:
+
+```bash
+go run ./cmd/simulator simulate -seed 0x123456789ABCDF8 -events 3000 \
+  -fault-config configs/slow_network.yaml -inject-bug stale-votes -output bug.jsonl
+go run ./cmd/simulator minimize -input bug.jsonl -violation NoTwoLeadersSameTerm
+```
+
+Exit code `1` from `simulate` means a violation was found — that's the tool working, not crashing.
+`minimize` then cuts the trace down to the handful of events that matter.
+
+| `-inject-bug` | Mistake | Use with |
+|---|---|---|
+| `stale-votes` | Counts votes from an earlier election | `configs/slow_network.yaml` |
+| `blind-vote` | Votes without checking the candidate's log | `configs/slow_network.yaml` |
+| `truncate-always` | Cuts the log on a delayed, shorter append | `configs/slow_network.yaml` |
+| `forget-vote` | Loses its vote when it restarts | `configs/voter_storm.yaml` |
+
+Each needs an unlucky interleaving, so any one seed may pass. Use `batch` to search.
 
 ### Prove determinism in 20 seconds
 
@@ -203,16 +224,16 @@ sha256sum a.jsonl b.jsonl c.jsonl
 ```
 
 ```
-0fa803f29098139003b3726ffc07d457bf417866513bda36b49030a10d60fcf0  a.jsonl
-0fa803f29098139003b3726ffc07d457bf417866513bda36b49030a10d60fcf0  b.jsonl
-68530431b20e770c19b97e566b676cdb09c48abcd1eab05923fb9c4792df1ce2  c.jsonl
+c19caadafb12750dbcca2983e86087c11a6cf48f1d200054f9e648870f74e95b  a.jsonl
+c19caadafb12750dbcca2983e86087c11a6cf48f1d200054f9e648870f74e95b  b.jsonl
+2c8674d6a3fc6b6d8ede70ba7582fc5c9a81def956ecaf028c195dfa04900b80  c.jsonl
 ```
 
-Two separate processes, same seed, 2.6 MB of trace — identical SHA256. Not "the same result": the
+Two separate processes, same seed, 4.6 MB of trace — identical SHA256. Not "the same result": the
 same *bytes*, including every before/after state snapshot. Seed 43 diverges immediately.
 
-The same seed run through the **web server** produces the same 2,267 events and the same violation
-at the same logical tick as the CLI — two entirely different front ends over one engine.
+The same seed run through the **web server** or the **WebAssembly** build produces the same events as
+the CLI — different front ends over one engine.
 
 ---
 
@@ -232,11 +253,12 @@ mini-dst <command> [flags]
 
 | Flag | Default | Meaning |
 |---|---|---|
-| `-seed` | `81985529216486895` | 64-bit seed. Decimal or `0x` hex. |
+| `-seed` | the fault config's `seed`, else `81985529216486895` | 64-bit seed. Decimal or `0x` hex. |
 | `-nodes` | `5` | Cluster size |
 | `-events` | `10000` | Max events to process |
 | `-output` | `trace.jsonl` | Trace output path |
 | `-fault-config` | — | Path to a fault-injection YAML file |
+| `-inject-bug` | — | Run a deliberately broken Raft ([list](#see-it-catch-a-bug)) |
 
 ### `batch`
 
@@ -247,10 +269,10 @@ go run ./cmd/simulator batch -seeds 50 -events 2000 -output results.json
 ```
 Batch run: 50 seeds, 2000 max events
 Batch complete: 50 runs
-Passed: 35, Failed: 15
+Passed: 50, Failed: 0
 ```
 
-Roughly 2.7 seconds for 50 seeds. Each result carries the seed, pass/fail, the names of any
+Seeds run in parallel, one per CPU core. `-fault-config` and `-inject-bug` work here too. Each result carries the seed, pass/fail, the names of any
 invariants that tripped, the event count, and the path to that seed's trace — so any failure is a
 one-integer reproduction.
 
@@ -260,7 +282,7 @@ one-integer reproduction.
 go run ./cmd/simulator replay -input trace.jsonl
 ```
 
-Seed, cluster size and fault config are auto-filled from the `trace.meta.json` sidecar when present.
+Cluster size and injected bug are filled in from the `trace.meta.json` sidecar when present.
 
 ### `minimize`
 
@@ -294,15 +316,15 @@ go run ./cmd/simulator export -input trace.jsonl -output trace.json
         │  Scheduler  (single goroutine, no wall clock)          │
         │                                                        │
         │   1. pop min (logicalTime, eventID) from a binary heap  │
-        │   2. faultInjector.MaybeMutate(event) → drop / skew     │
+        │   2. skip timers that were re-armed or cancelled        │
         │   3. snapshot node state BEFORE                         │
         │   4. newState, out := raft.Step(state, event)   ◀── PURE│
         │   5. snapshot AFTER                                     │
         │   6. run 4 safety invariants across the whole cluster   │
         │   7. Recorder.Record(TraceEvent{…}) → JSONL + live sink │
         │   8. network.Send(out)                                  │
-        │   9. rearm timer iff a timer fired or a role changed    │
-        │  10. network.PollDue(each node, now) → enqueue arrivals │
+        │   9. re-arm the node's single timer if Raft reset it    │
+        │  10. enqueue each arrival at its own delivery time       │
         └───────────────┬───────────────────────┬────────────────┘
                         │                       │
               trace.jsonl (disk)        live sink chan (non-blocking)
@@ -397,8 +419,7 @@ func (r *DeterministicRNG) Seed(seed uint64) {
   has strong avalanche, so adjacent seeds (42, 43) give completely unrelated streams. It also means
   `seed = 0` is safe — the all-zero state is xoshiro's fixed point.
 - **State transition** is canonical xoshiro256 (shift-XOR-rotate over four words).
-- **Output scrambler** is currently the `+` variant (`s[0] + s[3]`), not `++`. See
-  [Known limitations](#known-limitations).
+- **Output scrambler** is the `++` variant: `rotl(s[0] + s[3], 23) + s[0]`.
 
 ### Stream splitting
 
@@ -416,7 +437,7 @@ Splitting happens **per subsystem, at construction** — three streams:
 ```go
 rng := sim.NewRNG(seed)
 network   := sim.NewFakeNetwork(cfg.Faults, rng.Split())     // stream A: delay, drop
-faults    := sim.NewFaultInjector(cfg.Faults, rng.Split())   // stream B: drop, clock skew
+faults    := sim.NewFaultInjector(cfg.Faults, rng.Split())   // stream B: reserved, no fault draws from it now
 scheduler := sim.NewScheduler(..., rng, ...)                 // parent: election timeouts,
                                                              // client-request target + interval
 ```
@@ -443,6 +464,9 @@ membership changes, log compaction/snapshots, persistence across restart, client
 - Grants accumulate in `VotesReceived`; on majority the node becomes leader, reinitializes
   `NextIndex`/`MatchIndex`, and immediately sends `AppendEntries`.
 - Any message with a higher term demotes the receiver to follower first — the universal Raft rule.
+- Messages from an *earlier* term change nothing: old votes aren't counted, a deposed leader's appends
+  are refused, and the refusal carries the newer term so it steps down.
+- Granting a vote or hearing from the current leader restarts the election timer.
 
 ### Replication
 
@@ -450,6 +474,8 @@ membership changes, log compaction/snapshots, persistence across restart, client
 - The next heartbeat carries `PrevLogIndex`/`PrevLogTerm`, entries, and `LeaderCommit`.
 - On mismatch the follower returns `ConflictIndex`/`ConflictTerm`, letting the leader **back up by a
   whole term rather than one index per round trip** (§5.3 of the Raft paper).
+- A follower truncates only at a real conflict, and acknowledges only what the message covered, so
+  delayed or reordered appends are harmless.
 - `UpdateCommitIndex` scans down for the highest `N` where a majority has `MatchIndex >= N` **and**
   `log[N].Term == currentTerm`. That second condition is the Figure 8 safety rule: a leader may not
   commit an entry from a previous term by counting replicas.
@@ -462,10 +488,10 @@ ADR 003. Four fault kinds, all seeded and reproducible:
 
 | Fault | Mechanism |
 |---|---|
-| **Message drop** | `rng.Float64() < dropProbability` |
+| **Message drop** | `rng.Float64() < dropProbability`, once per message |
 | **Message delay** | `1 + rng.Uint64() % maxDelayTicks` logical ticks |
-| **Node crash / recover** | `NodeCrash` / `NodeRecover` events scheduled at configured ticks |
-| **Clock skew** | Fixed per-node offset added to `TimerFire` logical time |
+| **Node crash / recover** | Events at configured ticks. A crashed node is off: messages to it are lost and its timer stops. Term, vote and log survive; everything else is reset |
+| **Clock skew** | Fixed per-node offset added to every timer the node arms (at least 1 tick) |
 
 Explicitly excluded: Byzantine/corrupted messages, duplication, and partitions as a first-class
 concept. **Partitions are emergent** — a high drop probability between two halves of the cluster
@@ -493,9 +519,8 @@ crash_schedule:
 go run ./cmd/simulator simulate -fault-config configs/fault_test.yaml -output faulty.jsonl
 ```
 
-Under 30% packet loss you get visible split votes — four simultaneous candidates in *different*
-terms, which `NoTwoLeadersSameTerm` correctly does **not** flag. Good evidence the checker
-discriminates rather than passing by absence of activity.
+Under 30% packet loss you get visible split votes — candidates in *different* terms, which
+`NoTwoLeadersSameTerm` correctly does **not** flag.
 
 ---
 
@@ -512,15 +537,19 @@ worst failure mode it has.
 |---|---|
 | `NoTwoLeadersSameTerm` | At most one leader per term (Raft's Election Safety) |
 | `LogMatching` | If two logs contain an entry with the same index and term, all preceding entries match |
-| `LeaderCompleteness` | No follower holds a higher commit index than the leader *(a proxy — see limitations)* |
-| `StateMachineSafety` | Over the common applied prefix, applied commands are identical across nodes |
+| `LeaderCompleteness` | Every entry ever committed is in the log of every leader of that term or a later one |
+| `StateMachineSafety` | No node applies anything other than what was committed at that index |
 
 ### Liveness — evaluated at end of run
 
 | Checker | Asserts |
 |---|---|
-| `EventualLeader` | A leader exists in the final state |
-| `EventualCommit` | The leader's entries have replicated to followers |
+| `EventualLeader` | The run doesn't end after more than 3,000 ticks without a leader |
+| `EventualCommit` | The run doesn't end after more than 3,000 ticks with the leader's newest entry stuck |
+
+Both clocks run only while a majority of nodes is up. An `EventualLeader` report from a very slow
+network is usually right rather than a bug: Raft needs messages to be faster than the election
+timeout (150–300 ticks) to keep a leader. It stays *safe* either way.
 
 Adding your own is one interface and one line:
 
@@ -563,27 +592,27 @@ disk is self-describing and `replay`/`minimize` can auto-fill their flags.
 > corrupt the seed in the browser. The seed is serialized as a **quoted string**, with a test
 > asserting it stays quoted.
 
-**Replay fidelity.** `RunReplay` is a re-simulation *scripted by* the trace, not tape playback. With
-`dropProbability = 0` it reproduces the original exactly. With drops enabled it's approximate:
-dropped messages are never recorded at all, so replay can't distinguish "a drop happened here" from
-"nothing was scheduled here", and the RNG draw sequence diverges. The fix is a format change —
-recording drop decisions as explicit trace markers.
+**Replay fidelity.** A trace is a complete schedule: it says what arrived, what timed out and when.
+`RunReplay` executes exactly that and rolls for nothing, so it reproduces every run byte for byte,
+including runs with loss, delay, skew and crashes.
 
 ---
 
 ## Trace minimization (ddmin)
 
-`internal/minimize`. Delta debugging: given a failing trace and a predicate `does this subset still
-trigger violation X?`, repeatedly remove chunks and keep any removal that still fails, halving the
-chunk size when a full pass finds nothing removable.
+`internal/minimize`. Delta debugging: repeatedly remove chunks of a failing trace, keep every removal
+that still fails, and use smaller chunks when none does. The result is minimal in the sense that
+removing any single remaining event loses the violation.
+
+Every candidate is a *possible* execution. An arrival runs only if that message is really in flight,
+so the minimizer can't keep a vote after removing the request that asked for it.
 
 ```bash
 go run ./cmd/simulator minimize -input trace.jsonl -violation LeaderCompleteness
 ```
 
-Best measured result: **3,000 events → 1,266 (57.8% reduction)** while preserving the target
-violation. That's short of the original <100-event goal, for reasons documented honestly in
-[Known limitations](#known-limitations).
+Measured on failing traces of up to 3,000 events: results of 11 to 34 events, about 99% smaller, each
+in under half a second. Only safety violations can be minimized.
 
 ---
 
@@ -640,7 +669,7 @@ internal/
   config/         Fault-config YAML loading
 
 pkg/visualization/  React + Vite + TypeScript console (embedded into the binary)
-decisions/          11 architecture decision records
+decisions/          12 architecture decision records
 docs/               Spec, UI rubric, screenshots
 configs/            Fault-injection YAML fixtures
 ```
@@ -675,18 +704,12 @@ go vet ./...
 go test ./...
 ```
 
-63 test functions across 17 files:
+Besides unit tests for every package, two tests in `internal/sim` carry most of the weight:
 
-| Package | Covers |
-|---|---|
-| `internal/raft` | State transitions, election, replication (10 tests) |
-| `internal/sim` | RNG properties, determinism, run control, metadata (16 tests) |
-| `internal/invariantpkg` | Safety checkers against synthetic violation fixtures (7 tests) |
-| `internal/api` | Run lifecycle, publishing, SPA fallback, streaming (20 tests) |
-| `internal/tracefmt` | Event formatting (5 tests) |
-| `internal/config`, `internal/export`, `internal/batch` | Config loading, export shape, batch (5 tests) |
-
-The determinism test is the load-bearing one: same seed × 6 runs, compared field by field.
+- `TestRaftIsSafeUnderFaults` runs correct Raft through loss, long delays, skewed clocks and crash
+  storms over many seeds. No safety invariant may ever fire.
+- `TestInvariantsCatchPlantedBugs` runs each planted bug and requires the invariants to notice.
+  Without it, the first test would also pass with checkers that check nothing.
 
 ---
 
@@ -694,47 +717,27 @@ The determinism test is the load-bearing one: same seed × 6 runs, compared fiel
 
 Written down rather than smoothed over.
 
-1. **Election timers ignore recent contact.** When an election timer fires, the node campaigns
-   unconditionally without checking whether it just heard from a leader — the sim schedules timeouts
-   as queue events, and `NodeState.ElectionTimer` is vestigial. This produces leadership churn far
-   faster than the 150–300 tick configuration should allow, and it's the main reason safety checkers
-   trip in ordinary runs. **This is the top open item.**
-2. **`LeaderCompleteness` is a proxy, not the real property.** Real Leader Completeness says an
-   entry committed in term T appears in the log of every leader of every later term — which requires
-   tracking history. The current check compares live commit indices, which can flag a legal state
-   (a freshly elected leader legitimately sits behind a caught-up follower for a few events). The
-   correct implementation tracks committed entries per term.
-3. **Liveness checks are final-state, not bounded-time.** `EventualLeader` asks "is there a leader at
-   the end", not "was one elected within N ticks". The `MaxTicks` parameter is passed and unused.
-4. **Liveness violations aren't addressable.** Because they're evaluated at end of run, they're
-   never attached to a `TraceEvent`, so the UI can count them but can't jump to them. Safety
-   violations don't have this problem.
-5. **ddmin under-performs.** It plateaus around 50% reduction. Two causes: a slice-aliasing bug in
-   the reduction step (`append(trace[:start], trace[end:]...)` writes into the input's own backing
-   array), and an algorithm that implements only the *complement* half of classic ddmin without
-   granularity increase. A structure-aware minimizer that removes causally closed subsets would go
-   much further.
-6. **Replay under packet loss is approximate.** See
-   [Trace format and replay](#trace-format-and-replay).
-7. **The RNG's output scrambler is xoshiro256`+`, not `++`** as ADR 006 claims. Consequence:
-   `xoshiro256+` has known weak linear complexity in its lowest three bits. `Float64()` uses the top
-   53 bits and is fine; `Intn()` and the modulo draws use the low bits, which is the weak case.
-   One-line fix. `Intn` also has textbook modulo bias (~2⁻⁶² at these ranges).
-8. **Drop probability is applied at two layers** (network and fault injector), so the effective rate
-   is ≈ `1-(1-p)²` rather than `p`. Deterministic and consistent, but the knob doesn't mean exactly
-   what its name says.
-9. **`GET /api/runs/:id` reports `eventCount: 0` mid-run** — it's only set at completion. Live
-   progress comes over the WebSocket.
-10. **The batch runner is sequential.** Seeds share no state whatsoever, so a worker pool would be
-    nearly free.
-11. **No Playwright E2E yet.** The UI is verified by hand against `docs/UI-RUBRIC.md`.
-12. **Single-user tool.** The WebSocket accepts any origin and there is no authentication. Don't
-    expose the server beyond localhost.
+1. **Testing is sampling, not proof.** Passing any number of seeds doesn't show that no failing seed
+   exists. One planted mistake (obeying a deposed leader) needs such a rare order of events that
+   random search never hit it; a scripted test in `internal/raft` covers it instead.
+2. **Liveness violations aren't addressable.** They describe a whole run, so they are never attached
+   to a `TraceEvent`; the UI counts them but can't jump to them, and they can't be minimized.
+3. **Traces store the whole log twice per event** and there is no log compaction. To keep long runs
+   usable, client writes slow down as a run gets longer. Expect roughly 110 MB for 40,000 events and
+   1.5 GB for 400,000.
+4. **A fixed clock offset is a simple model of skew.** It makes a node's timers constantly late or
+   early; it doesn't model drift that grows over time.
+5. **`Intn` has textbook modulo bias** (~2⁻⁶² at these ranges).
+6. **No Playwright E2E in the repo yet.** The UI is verified by hand against `docs/UI-RUBRIC.md`.
+7. **Single-user tool with no authentication.** It listens on localhost only and refuses requests
+   from other websites. `cmd/server -host` can widen that; do so only on a network you trust.
 
 ### Things that were found and fixed
 
 The project's own tooling caught these in its codebase:
 
+- **Raft wasn't safe under delay or crashes, and several faults weren't real.** See
+  [ADR 012](decisions/012-correctness-fixes.md) for the list and before/after measurements.
 - **Log replication had never run.** Quorum decisions were computed against a fabricated empty
   config, making the majority threshold `0` — so a candidate became leader on the first vote and
   `AppendEntries` went to nobody. Across thousands of events in the pre-existing trace, `commitIndex`
@@ -784,6 +787,7 @@ Every irreversible choice is recorded in [`decisions/`](decisions/):
 | [009](decisions/009-live-runner-architecture.md) | Live runner: Go backend + RunControl + WebSocket |
 | [010](decisions/010-bauhaus-design-system.md) | Bauhaus / neo-brutalist design system |
 | [011](decisions/011-theme-axis-and-landing-page.md) | Theme token architecture + landing page |
+| [012](decisions/012-correctness-fixes.md) | Correctness fixes to Raft, faults, invariants and minimizer |
 
 ---
 

@@ -7,7 +7,7 @@ import (
 
 func TestManager_SubscribeReceivesBatchThenDone(t *testing.T) {
 	dir := t.TempDir()
-	m := NewManager(dir)
+	m := newTestManager(t, dir)
 
 	summary, err := m.StartRun(StartRunRequest{Seed: "321", Nodes: 3, MaxEvents: 300})
 	if err != nil {
@@ -47,7 +47,7 @@ func TestManager_SubscribeReceivesBatchThenDone(t *testing.T) {
 }
 
 func TestManager_SubscribeUnknownRun(t *testing.T) {
-	m := NewManager(t.TempDir())
+	m := newTestManager(t, t.TempDir())
 	_, _, _, ok := m.Subscribe("does-not-exist")
 	if ok {
 		t.Fatal("expected Subscribe to report not-found for an unknown id")
@@ -56,7 +56,7 @@ func TestManager_SubscribeUnknownRun(t *testing.T) {
 
 func TestManager_ExportActiveRun(t *testing.T) {
 	dir := t.TempDir()
-	m := NewManager(dir)
+	m := newTestManager(t, dir)
 	summary, err := m.StartRun(StartRunRequest{Seed: "654", Nodes: 3, MaxEvents: 300})
 	if err != nil {
 		t.Fatalf("StartRun: %v", err)
@@ -88,7 +88,7 @@ func TestManager_ExportUnknownRunReadsFromDisk(t *testing.T) {
 	tracePath := writeTestTrace(t, dir, "on-disk-run", false)
 	_ = tracePath
 
-	m := NewManager(dir)
+	m := newTestManager(t, dir)
 	out, err := m.Export("on-disk-run")
 	if err != nil {
 		t.Fatalf("Export: %v", err)

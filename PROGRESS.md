@@ -583,3 +583,8 @@ go run ./cmd/simulator minimize --input trace.jsonl --violation NoTwoLeadersSame
 **Mini DST Framework** — Deterministic Simulation Testing for Distributed Systems
 
 All 5 phases are implemented and the CLI is functional end-to-end (simulate, batch, replay, export, minimize). The 2026-07-29 session found and fixed real bugs in quorum/majority logic, log replication, determinism, and the state-machine-safety checker — see the session close-out above for the full list. One open finding (rapid leadership churn / frequent safety-checker trips under normal config) is flagged there and needs a decision before the invariant results can be trusted on real workloads. Do not treat this file's earlier "✅ completed" markings on test-related items as verified — they weren't; see the corrected statuses in the work-item table.
+
+### 2026-12-31 — correctness fixes
+
+See [ADR 012](decisions/012-correctness-fixes.md). It resolves the open finding above about
+leadership churn and `NoTwoLeadersSameTerm` tripping in ordinary runs.
