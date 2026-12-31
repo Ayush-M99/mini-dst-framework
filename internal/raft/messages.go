@@ -1,6 +1,9 @@
 package raft
 
-import "encoding/json"
+import (
+	"encoding/json"
+	"fmt"
+)
 
 type NodeID string
 
@@ -71,6 +74,8 @@ func (m *Message) UnmarshalJSON(data []byte) error {
 			return err
 		}
 		m.Payload = p
+	default:
+		return fmt.Errorf("unknown message type %d", m.Type)
 	}
 	return nil
 }

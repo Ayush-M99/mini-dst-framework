@@ -6,6 +6,7 @@ import (
 	"flag"
 	"fmt"
 	"os"
+	"strings"
 
 	"mini-dst/internal/raft"
 	"mini-dst/internal/sim"
@@ -50,6 +51,57 @@ func saveRunMetadata(cfg config.SimConfig, faultConfigPath, tracePath string) er
 	return sim.SaveRunMetadata(sim.BuildRunMetadata(cfg, faultConfigPath), tracePath)
 }
 
+// parseFlags also rejects stray arguments. Go stops at the first one, so every
+// flag after it would be ignored without a word.
+func parseFlags(fs *flag.FlagSet, args []string) {
+	fs.Parse(args)
+	if fs.NArg() > 0 {
+		fatal("unexpected argument %q", fs.Arg(0))
+	}
+}
+
+// nodesInTrace reads the cluster size off a trace that has no metadata: every
+// node knows all its peers from the start.
+func nodesInTrace(trace []sim.TraceEvent) int {
+	if len(trace) == 0 {
+		return 0
+	}
+	var st raft.NodeState
+	if json.Unmarshal(trace[0].StateBefore, &st) != nil {
+		return 0
+	}
+	return len(st.ClusterNodes())
+}
+
+func fatal(format string, args ...interface{}) {
+	fmt.Fprintf(os.Stderr, "Error: "+format+"\n", args...)
+	os.Exit(1)
+}
+
+func requireBug(name string) {
+	if _, err := sim.BugStep(name); err != nil {
+		fatal("%v", err)
+	}
+}
+
+func requireNodes(n int) {
+	if n < 1 {
+		fatal("-nodes must be at least 1, got %d", n)
+	}
+}
+
+func requireKnownNodes(cfg config.SimConfig) {
+	if err := cfg.Faults.ValidateNodes(cfg.Cluster.Nodes); err != nil {
+		fatal("%v", err)
+	}
+}
+
+func flagWasSet(fs *flag.FlagSet, name string) bool {
+	set := false
+	fs.Visit(func(f *flag.Flag) { set = set || f.Name == name })
+	return set
+}
+
 func printUsage() {
 	fmt.Println("Usage: mini-dst <command> [args]")
 	fmt.Println("Commands:")
@@ -67,7 +119,10 @@ func simulateCmd(args []string) {
 	events := fs.Uint64("events", 10000, "Max events")
 	faultConfig := fs.String("fault-config", "", "Fault config YAML file")
 	output := fs.String("output", "trace.jsonl", "Output trace file")
-	fs.Parse(args)
+	bug := fs.String("inject-bug", "", "Run a deliberately broken Raft: "+strings.Join(sim.BugNames(), ", "))
+	parseFlags(fs, args)
+	requireBug(*bug)
+	requireNodes(*nodes)
 
 	cfg := config.SimConfig{
 		Cluster: raft.RaftConfig{
@@ -80,6 +135,7 @@ func simulateCmd(args []string) {
 		Faults:          config.FaultConfig{},
 		MaxEvents:       *events,
 		StopOnViolation: true,
+		InjectedBug:     *bug,
 		OutputPath:      *output,
 	}
 
@@ -94,8 +150,13 @@ func simulateCmd(args []string) {
 			os.Exit(1)
 		}
 		cfg.Faults = fc
+		// The file's seed counts unless one was given on the command line.
+		if fc.Seed != 0 && !flagWasSet(fs, "seed") {
+			*seed = fc.Seed
+		}
 	}
 	cfg.Faults.Seed = *seed
+	requireKnownNodes(cfg)
 
 	rng := sim.NewRNG(*seed)
 	cluster := sim.NewClusterState(cfg.Cluster)
@@ -108,7 +169,6 @@ func simulateCmd(args []string) {
 		fmt.Fprintf(os.Stderr, "Error creating recorder: %v\n", err)
 		os.Exit(1)
 	}
-	defer recorder.Close()
 
 	if err := saveRunMetadata(cfg, *faultConfig, *output); err != nil {
 		fmt.Fprintf(os.Stderr, "Warning: failed to write run metadata: %v\n", err)
@@ -127,10 +187,21 @@ func simulateCmd(args []string) {
 		cfg,
 	)
 
-	trace := scheduler.Run()
+	recorder.DiscardTrace()
+	scheduler.Run()
 	violations := recorder.Violations()
+	if err := recorder.Close(); err != nil {
+		fatal("%v", err)
+	}
+	meta := sim.BuildRunMetadata(cfg, *faultConfig)
+	for _, v := range violations {
+		meta.Violations = append(meta.Violations, v.InvariantName)
+	}
+	if err := sim.SaveRunMetadata(meta, *output); err != nil {
+		fmt.Fprintf(os.Stderr, "Warning: failed to write run metadata: %v\n", err)
+	}
 
-	fmt.Printf("Simulation complete: %d events processed\n", len(trace))
+	fmt.Printf("Simulation complete: %d events processed\n", recorder.ExecutedCount())
 	if len(violations) > 0 {
 		fmt.Printf("VIOLATIONS FOUND: %d\n", len(violations))
 		for _, v := range violations {
@@ -147,12 +218,18 @@ func batchCmd(args []string) {
 	seeds := fs.Int("seeds", 100, "Number of seeds")
 	events := fs.Uint64("events", 50000, "Max events per seed")
 	output := fs.String("output", "results.json", "Output results file")
+	bug := fs.String("inject-bug", "", "Run a deliberately broken Raft: "+strings.Join(sim.BugNames(), ", "))
 	faultConfig := fs.String("fault-config", "", "Fault config YAML file")
-	fs.Parse(args)
+	parseFlags(fs, args)
+
+	requireBug(*bug)
+	if *seeds < 1 {
+		fatal("-seeds must be at least 1, got %d", *seeds)
+	}
 
 	var seedList []uint64
 	for i := 0; i < *seeds; i++ {
-		seedList = append(seedList, uint64(0x123456789ABCDEF+i))
+		seedList = append(seedList, uint64(0x123456789ABCDEF)+uint64(i))
 	}
 
 	cfg := config.SimConfig{
@@ -166,6 +243,7 @@ func batchCmd(args []string) {
 		Faults:          config.FaultConfig{},
 		MaxEvents:       *events,
 		StopOnViolation: false,
+		InjectedBug:     *bug,
 		OutputPath:      "",
 	}
 
@@ -177,6 +255,8 @@ func batchCmd(args []string) {
 		}
 		cfg.Faults = fc
 	}
+
+	requireKnownNodes(cfg)
 
 	fmt.Printf("Batch run: %d seeds, %d max events\n", len(seedList), *events)
 
@@ -196,6 +276,17 @@ func batchCmd(args []string) {
 		}
 	}
 	fmt.Printf("Passed: %d, Failed: %d\n", passed, len(results)-passed)
+
+	broken := 0
+	for _, r := range results {
+		if r.Error != "" {
+			broken++
+			fmt.Fprintf(os.Stderr, "seed %d could not be run: %s\n", r.Seed, r.Error)
+		}
+	}
+	if broken > 0 {
+		os.Exit(1)
+	}
 }
 
 func replayCmd(args []string) {
@@ -204,11 +295,14 @@ func replayCmd(args []string) {
 	seed := fs.Uint64("seed", 0x123456789ABCDEF, "Random seed (must match the original run; auto-filled from <input>.meta.json if present)")
 	nodes := fs.Int("nodes", 5, "Number of nodes (must match the original run)")
 	faultConfig := fs.String("fault-config", "", "Fault config YAML file (must match the original run)")
-	fs.Parse(args)
+	parseFlags(fs, args)
 
 	explicit := map[string]bool{}
 	fs.Visit(func(f *flag.Flag) { explicit[f.Name] = true })
 
+	// The fault config is not reloaded: a replay takes every fault from the
+	// trace itself and never rolls for one.
+	bug := ""
 	if meta, err := sim.LoadRunMetadata(*input); err == nil && meta != nil {
 		if !explicit["seed"] {
 			*seed = meta.Seed
@@ -216,10 +310,11 @@ func replayCmd(args []string) {
 		if !explicit["nodes"] {
 			*nodes = len(meta.Nodes)
 		}
-		if !explicit["fault-config"] {
-			*faultConfig = meta.FaultConfigPath
-		}
+		explicit["nodes"] = true
+		bug = meta.InjectedBug
 	}
+	requireBug(bug)
+	requireNodes(*nodes)
 
 	file, err := os.Open(*input)
 	if err != nil {
@@ -239,6 +334,9 @@ func replayCmd(args []string) {
 		original = append(original, event)
 	}
 	fmt.Printf("Loaded %d events from %s\n", len(original), *input)
+	if n := nodesInTrace(original); n > 0 && !explicit["nodes"] {
+		*nodes = n
+	}
 
 	cfg := config.SimConfig{
 		Cluster: raft.RaftConfig{
@@ -251,6 +349,7 @@ func replayCmd(args []string) {
 		Faults:          config.FaultConfig{},
 		MaxEvents:       uint64(len(original)),
 		StopOnViolation: false,
+		InjectedBug:     bug,
 		OutputPath:      "",
 	}
 	for i := 0; i < *nodes; i++ {
@@ -267,12 +366,6 @@ func replayCmd(args []string) {
 	}
 	cfg.Faults.Seed = *seed
 
-	// Note: a nonzero DropProbability isn't exactly reproducible here — dropped
-	// message events are never recorded in the trace at all (Run() skips them
-	// before calling Record), so RunReplay's fresh MaybeMutate roll on the
-	// surviving events can't perfectly reconstruct the original drop pattern.
-	// ClockSkew and crash schedules replay exactly since they're baked into
-	// the recorded LogicalTime / crash events themselves.
 	rng := sim.NewRNG(*seed)
 	cluster := sim.NewClusterState(cfg.Cluster)
 	network := sim.NewFakeNetwork(cfg.Faults, rng.Split())
@@ -299,6 +392,9 @@ func replayCmd(args []string) {
 		cfg,
 	)
 
+	if _, err := sim.DecodeTrace(original); err != nil {
+		fatal("%s is not a valid trace: %v", *input, err)
+	}
 	replayed := scheduler.RunReplay(original)
 
 	if len(replayed) != len(original) {
@@ -330,8 +426,8 @@ func replayCmd(args []string) {
 func exportCmd(args []string) {
 	fs := flag.NewFlagSet("export", flag.ExitOnError)
 	input := fs.String("input", "trace.jsonl", "Input trace file")
-	output := fs.String("output", "./visualizer/public/trace.json", "Output JSON file for visualizer")
-	fs.Parse(args)
+	output := fs.String("output", "./pkg/visualization/public/trace.json", "Output JSON file for visualizer")
+	parseFlags(fs, args)
 
 	fmt.Printf("Exporting %s -> %s\n", *input, *output)
 
@@ -390,11 +486,14 @@ func minimizeCmd(args []string) {
 	seed := fs.Uint64("seed", 0x123456789ABCDEF, "Random seed (must match the original run; auto-filled from <input>.meta.json if present)")
 	nodes := fs.Int("nodes", 5, "Number of nodes (must match the original run)")
 	faultConfig := fs.String("fault-config", "", "Fault config YAML file (must match the original run)")
-	fs.Parse(args)
+	parseFlags(fs, args)
 
 	explicit := map[string]bool{}
 	fs.Visit(func(f *flag.Flag) { explicit[f.Name] = true })
 
+	// The fault config is not reloaded: a replay takes every fault from the
+	// trace itself and never rolls for one.
+	bug := ""
 	if meta, err := sim.LoadRunMetadata(*input); err == nil && meta != nil {
 		if !explicit["seed"] {
 			*seed = meta.Seed
@@ -402,10 +501,11 @@ func minimizeCmd(args []string) {
 		if !explicit["nodes"] {
 			*nodes = len(meta.Nodes)
 		}
-		if !explicit["fault-config"] {
-			*faultConfig = meta.FaultConfigPath
-		}
+		explicit["nodes"] = true
+		bug = meta.InjectedBug
 	}
+	requireBug(bug)
+	requireNodes(*nodes)
 
 	fmt.Printf("Minimizing %s (target: %s) -> %s\n", *input, *violation, *output)
 
@@ -428,6 +528,9 @@ func minimizeCmd(args []string) {
 	}
 
 	fmt.Printf("Original trace: %d events\n", len(trace))
+	if n := nodesInTrace(trace); n > 0 && !explicit["nodes"] {
+		*nodes = n
+	}
 
 	// Check that the original trace has the target violation
 	hasViolation := false
@@ -444,6 +547,7 @@ func minimizeCmd(args []string) {
 	}
 	if !hasViolation {
 		fmt.Printf("ERROR: Target violation '%s' not found in trace\n", *violation)
+		fmt.Println("Only safety violations can be minimized; EventualLeader and EventualCommit describe a whole run.")
 		os.Exit(1)
 	}
 
@@ -463,6 +567,7 @@ func minimizeCmd(args []string) {
 		Faults:          config.FaultConfig{},
 		MaxEvents:       10000,
 		StopOnViolation: false,
+		InjectedBug:     bug,
 		OutputPath:      "",
 	}
 
@@ -491,6 +596,10 @@ func minimizeCmd(args []string) {
 	if err != nil {
 		fmt.Fprintf(os.Stderr, "Error saving minimized trace: %v\n", err)
 		os.Exit(1)
+	}
+	cfg.MaxEvents = uint64(len(minimized))
+	if err := saveRunMetadata(cfg, *faultConfig, *output); err != nil {
+		fmt.Fprintf(os.Stderr, "Warning: failed to write run metadata: %v\n", err)
 	}
 
 	fmt.Printf("Saved minimized trace to %s\n", *output)

@@ -10,7 +10,7 @@ import (
 )
 
 func TestServer_StartListGetRun(t *testing.T) {
-	srv := NewServer(NewManager(t.TempDir()))
+	srv := NewServer(newTestManager(t, t.TempDir()))
 
 	body, _ := json.Marshal(StartRunRequest{Seed: "111", Nodes: 3, MaxEvents: 300})
 	req := httptest.NewRequest(http.MethodPost, "/api/runs", bytes.NewReader(body))
@@ -53,7 +53,7 @@ func TestServer_StartListGetRun(t *testing.T) {
 }
 
 func TestServer_GetUnknownRunIs404(t *testing.T) {
-	srv := NewServer(NewManager(t.TempDir()))
+	srv := NewServer(newTestManager(t, t.TempDir()))
 	req := httptest.NewRequest(http.MethodGet, "/api/runs/nope", nil)
 	rec := httptest.NewRecorder()
 	srv.ServeHTTP(rec, req)
@@ -63,7 +63,7 @@ func TestServer_GetUnknownRunIs404(t *testing.T) {
 }
 
 func TestServer_PauseResumeStop(t *testing.T) {
-	srv := NewServer(NewManager(t.TempDir()))
+	srv := NewServer(newTestManager(t, t.TempDir()))
 
 	body, _ := json.Marshal(StartRunRequest{Seed: "222", Nodes: 3, MaxEvents: 100000})
 	req := httptest.NewRequest(http.MethodPost, "/api/runs", bytes.NewReader(body))
@@ -83,7 +83,7 @@ func TestServer_PauseResumeStop(t *testing.T) {
 }
 
 func TestServer_ExportEndpoint(t *testing.T) {
-	srv := NewServer(NewManager(t.TempDir()))
+	srv := NewServer(newTestManager(t, t.TempDir()))
 
 	body, _ := json.Marshal(StartRunRequest{Seed: "333", Nodes: 3, MaxEvents: 300})
 	req := httptest.NewRequest(http.MethodPost, "/api/runs", bytes.NewReader(body))

@@ -2,6 +2,7 @@ package sim
 
 import (
 	"encoding/json"
+	"fmt"
 	"os"
 	"sync/atomic"
 
@@ -14,6 +15,8 @@ type Recorder struct {
 	file        *os.File
 	encoder     *json.Encoder
 	eventIndex  uint64
+	writeErr    error
+	discard     bool
 
 	// Atomic mirrors of the two counters above, so a reader on another
 	// goroutine (the HTTP/WebSocket layer) can report true totals without
@@ -43,14 +46,23 @@ func NewRecorder(outputPath string, stopOnViolation bool) (*Recorder, error) {
 	}, nil
 }
 
+// DiscardTrace stops the recorder from also holding every event in memory, so a
+// run needs no more memory than its trace file needs disk. Trace then returns
+// nothing; use ExecutedCount for the number of events.
+func (r *Recorder) DiscardTrace() { r.discard = true }
+
 func (r *Recorder) Record(ev TraceEvent) TraceEvent {
 	ev.EventID = r.eventIndex
 	r.eventIndex++
 	r.executed.Store(r.eventIndex)
-	r.trace = append(r.trace, ev)
+	if !r.discard {
+		r.trace = append(r.trace, ev)
+	}
 
 	if r.encoder != nil {
-		r.encoder.Encode(ev)
+		if err := r.encoder.Encode(ev); err != nil && r.writeErr == nil {
+			r.writeErr = fmt.Errorf("writing trace event %d: %w", ev.EventID, err)
+		}
 	}
 	return ev
 }
@@ -79,11 +91,18 @@ func (r *Recorder) Violations() []invariantpkg.InvariantViolation {
 	return r.violationList
 }
 
+// Close closes the trace file. It returns the first write error of the run, so
+// a full disk is reported instead of leaving a silently truncated trace.
 func (r *Recorder) Close() error {
-	if r.file != nil {
-		return r.file.Close()
+	if r.file == nil {
+		return nil
 	}
-	return nil
+	err := r.file.Close()
+	r.file, r.encoder = nil, nil
+	if r.writeErr != nil {
+		return r.writeErr
+	}
+	return err
 }
 
 func (r *Recorder) HasViolation(name string) bool {

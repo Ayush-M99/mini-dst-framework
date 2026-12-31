@@ -16,10 +16,19 @@ func (s *NodeState) AppendEntries(payload AppendEntriesPayload) (success bool, c
 		}
 	}
 
-	s.TruncateLog(payload.PrevLogIndex + 1)
-	s.Log = append(s.Log, payload.Entries...)
-	for i := range s.Log {
-		s.Log[i].Index = uint64(i)
+	// Truncate only at a real conflict. A delayed or reordered message can
+	// carry fewer entries than we already hold; cutting the log to match it
+	// would throw away entries the leader has already counted as replicated.
+	for i, entry := range payload.Entries {
+		idx := payload.PrevLogIndex + 1 + uint64(i)
+		if int(idx) < len(s.Log) {
+			if s.Log[idx].Term == entry.Term {
+				continue
+			}
+			s.TruncateLog(idx)
+		}
+		s.AppendLogEntries(payload.Entries[i:])
+		break
 	}
 	return true, 0, 0
 }
@@ -43,6 +52,7 @@ func (s *NodeState) UpdateCommitIndex(config RaftConfig) {
 
 		if count > len(config.Nodes)/2 {
 			s.CommitIndex = n
+			s.ApplyEntries()
 			break
 		}
 	}
@@ -91,11 +101,27 @@ func (s *NodeState) HandleAppendEntriesResp(payload AppendEntriesRespPayload, co
 	var msgs []Message
 
 	if payload.Success {
-		s.NextIndex[payload.VoterID] = payload.MatchIndex + 1
-		s.MatchIndex[payload.VoterID] = payload.MatchIndex
+		// Replies can arrive out of order, so an older one must never move
+		// MatchIndex backwards.
+		if payload.MatchIndex > s.MatchIndex[payload.VoterID] {
+			s.MatchIndex[payload.VoterID] = payload.MatchIndex
+		}
+		if s.NextIndex[payload.VoterID] <= s.MatchIndex[payload.VoterID] {
+			s.NextIndex[payload.VoterID] = s.MatchIndex[payload.VoterID] + 1
+		}
 		s.UpdateCommitIndex(config)
 	} else {
-		s.NextIndex[payload.VoterID] = payload.ConflictIndex
+		// A late rejection can point below what the peer has since confirmed,
+		// or be older than the current NextIndex. Only ever back up, and
+		// never past a confirmed match.
+		next := payload.ConflictIndex
+		if next > s.NextIndex[payload.VoterID] {
+			next = s.NextIndex[payload.VoterID]
+		}
+		if next <= s.MatchIndex[payload.VoterID] {
+			next = s.MatchIndex[payload.VoterID] + 1
+		}
+		s.NextIndex[payload.VoterID] = next
 		prevLogIndex := s.NextIndex[payload.VoterID] - 1
 		prevLogTerm := s.GetLogTerm(prevLogIndex)
 		var entries []LogEntry

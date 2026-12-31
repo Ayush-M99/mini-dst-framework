@@ -53,6 +53,16 @@ type NodeState struct {
 
 	LastContact uint64
 	LeaderID    NodeID
+
+	// ElectionResets counts how many times the protocol asked for a fresh
+	// election timeout (a granted vote, or contact from the current leader).
+	// Step is pure and cannot touch a timer, so the simulator watches this
+	// counter and re-arms the node's timer whenever it moves.
+	ElectionResets uint64 `json:",omitempty"`
+
+	// Crashed is true between NodeCrash and NodeRecover. A crashed node
+	// ignores every other event.
+	Crashed bool `json:",omitempty"`
 }
 
 func InitialState(nodeID NodeID, config RaftConfig) NodeState {
@@ -130,36 +140,6 @@ func (s *NodeState) AppendLogEntries(entries []LogEntry) {
 	}
 }
 
-func (s *NodeState) becomeFollower(term uint64) {
-	s.Role = RoleFollower
-	s.CurrentTerm = term
-	s.VotedFor = ""
-	s.LeaderID = ""
-	s.ElectionTimer = s.ElectionTimeout
-}
-
-func (s *NodeState) becomeCandidate(term uint64) {
-	s.Role = RoleCandidate
-	s.CurrentTerm = term
-	s.VotedFor = s.NodeID
-	s.ElectionTimer = s.ElectionTimeout
-}
-
-func (s *NodeState) becomeLeader() {
-	s.Role = RoleLeader
-	s.LeaderID = s.NodeID
-	s.NextIndex = make(map[NodeID]uint64)
-	s.MatchIndex = make(map[NodeID]uint64)
-	lastIdx := s.LastLogIndex()
-	for n := range s.NextIndex {
-		s.NextIndex[n] = lastIdx + 1
-	}
-	for n := range s.MatchIndex {
-		s.MatchIndex[n] = 0
-	}
-	s.HeartbeatTimer = 0
-}
-
 // ClusterNodes reconstructs the full cluster node list (self + every known
 // peer) from NextIndex, which InitialState seeds with every other node and
 // which persists across transitions. This lets Step derive the real quorum
@@ -176,10 +156,27 @@ func (s *NodeState) ClusterNodes() []NodeID {
 	return nodes
 }
 
+// becomeCrashed stops the node and discards what Raft keeps only in memory.
+// CurrentTerm, VotedFor and Log are persistent state (Figure 2 of the Raft
+// paper) and survive: losing VotedFor would let the node vote twice in the
+// same term.
 func (s *NodeState) becomeCrashed() {
+	s.Crashed = true
 	s.Role = RoleFollower
+	s.LeaderID = ""
+	s.CommitIndex = 0
+	s.LastApplied = 0
+	s.VotesReceived = make(map[NodeID]bool)
 	s.ElectionTimer = 0
 	s.HeartbeatTimer = 0
+}
+
+func (s *NodeState) recover() {
+	if !s.Crashed {
+		return
+	}
+	s.Crashed = false
+	s.ElectionTimer = s.ElectionTimeout
 }
 
 func (s *NodeState) Copy() NodeState {
@@ -215,6 +212,8 @@ func (s *NodeState) Copy() NodeState {
 		HeartbeatTimer:  s.HeartbeatTimer,
 		LastContact:     s.LastContact,
 		LeaderID:        s.LeaderID,
+		ElectionResets:  s.ElectionResets,
+		Crashed:         s.Crashed,
 	}
 }
 

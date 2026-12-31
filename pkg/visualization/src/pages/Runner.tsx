@@ -23,6 +23,16 @@ type PhaseState = 'done' | 'active' | 'pending';
 const LIMITS = backendLimits();
 const DEFAULT_MAX_EVENTS = Math.min(10000, LIMITS.maxEvents);
 
+// Deliberate Raft bugs the engine can run with (internal/sim/bugs.go). The
+// fourth, forget-vote, needs a crash schedule and so only makes sense from
+// the command line.
+const BUGS = [
+  { value: '', label: 'None — correct Raft' },
+  { value: 'stale-votes', label: 'Counts votes from old elections' },
+  { value: 'blind-vote', label: 'Votes without checking the log' },
+  { value: 'truncate-always', label: 'Cuts the log on late messages' }
+];
+
 const Runner: React.FC = () => {
   const [seed, setSeed] = React.useState('');
   const [nodes, setNodes] = React.useState(5);
@@ -30,6 +40,7 @@ const Runner: React.FC = () => {
   const [dropProbability, setDropProbability] = React.useState(0);
   const [maxDelayTicks, setMaxDelayTicks] = React.useState(0);
   const [stopOnViolation, setStopOnViolation] = React.useState(true);
+  const [injectBug, setInjectBug] = React.useState('');
   const [error, setError] = React.useState<string | null>(null);
   const [elapsed, setElapsed] = React.useState(0);
 
@@ -72,7 +83,8 @@ const Runner: React.FC = () => {
         maxEvents,
         dropProbability,
         maxDelayTicks,
-        stopOnViolation
+        stopOnViolation,
+        injectBug: injectBug || undefined
       });
       connect(summary.id);
     } catch (err) {
@@ -157,12 +169,12 @@ const Runner: React.FC = () => {
               <input
                 type="range"
                 min={0}
-                max={50}
+                max={300}
                 value={maxDelayTicks}
                 onChange={(e) => setMaxDelayTicks(Number(e.target.value))}
                 disabled={!!runId}
               />
-              <div className="field-scale"><span>0</span><span>25</span><span>50</span></div>
+              <div className="field-scale"><span>0</span><span>150</span><span>300</span></div>
             </label>
 
             <label className="field">
@@ -229,6 +241,26 @@ const Runner: React.FC = () => {
               )}
             </label>
 
+            <label className="field">
+              <div className="field-head">
+                <span className="field-name">Planted Bug</span>
+                <span className={`field-value ${injectBug ? 'red' : ''}`}>{injectBug || 'off'}</span>
+              </div>
+              <select
+                className="mono"
+                value={injectBug}
+                onChange={(e) => setInjectBug(e.target.value)}
+                disabled={!!runId}
+              >
+                {BUGS.map((b) => <option key={b.value} value={b.value}>{b.label}</option>)}
+              </select>
+              {injectBug && (
+                <p className="field-note">
+                  Shows up only on some seeds. Try latency near 250 and loss near 10%.
+                </p>
+              )}
+            </label>
+
             <label className="field-check">
               <input
                 type="checkbox"
@@ -262,6 +294,7 @@ const Runner: React.FC = () => {
                     setDropProbability(0);
                     setMaxDelayTicks(0);
                     setStopOnViolation(true);
+                    setInjectBug('');
                   }}
                   disabled={!!runId}
                 >

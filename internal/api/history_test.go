@@ -88,7 +88,7 @@ func TestManager_ListRuns_MergesActiveAndHistory(t *testing.T) {
 	dir := t.TempDir()
 	writeTestTrace(t, dir, "old-run", false)
 
-	m := NewManager(dir)
+	m := newTestManager(t, dir)
 	active, err := m.StartRun(StartRunRequest{Seed: "55", Nodes: 3, MaxEvents: 300})
 	if err != nil {
 		t.Fatalf("StartRun: %v", err)

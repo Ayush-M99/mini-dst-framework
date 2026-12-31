@@ -50,6 +50,10 @@ func readSummary(tracePath string) (RunSummaryFile, bool) {
 // one-time parse, and the computed summary is cached to disk so the next
 // scan is free too.
 func ScanHistory(dir string) ([]RunSummary, error) {
+	return scanHistory(dir, func(string) bool { return false })
+}
+
+func scanHistory(dir string, skip func(id string) bool) ([]RunSummary, error) {
 	entries, err := os.ReadDir(dir)
 	if err != nil {
 		if os.IsNotExist(err) {
@@ -63,32 +67,13 @@ func ScanHistory(dir string) ([]RunSummary, error) {
 		if e.IsDir() || !strings.HasSuffix(e.Name(), ".jsonl") {
 			continue
 		}
-		tracePath := filepath.Join(dir, e.Name())
 		id := strings.TrimSuffix(e.Name(), ".jsonl")
-
-		sf, ok := readSummary(tracePath)
-		if !ok {
-			computed, err := computeSummary(tracePath)
-			if err != nil {
-				continue
-			}
-			sf = computed
-			writeSummary(tracePath, sf) // best-effort cache; ignore write errors
+		if skip(id) {
+			continue
 		}
-
-		meta, _ := sim.LoadRunMetadata(tracePath)
-		nodes := 0
-		if meta != nil {
-			nodes = len(meta.Nodes)
+		if s, ok := summarize(dir, id); ok {
+			out = append(out, s)
 		}
-
-		finishedAt := sf.FinishedAt
-		out = append(out, RunSummary{
-			ID: id, Seed: sf.Seed, Nodes: nodes, Status: sf.Status,
-			EventCount: sf.EventCount, ViolationCount: sf.ViolationCount,
-			FinishedAt: &finishedAt, TracePath: tracePath,
-			MetaKnown: meta != nil,
-		})
 	}
 
 	sort.Slice(out, func(i, j int) bool {
@@ -101,6 +86,32 @@ func ScanHistory(dir string) ([]RunSummary, error) {
 		return out[i].FinishedAt.After(*out[j].FinishedAt)
 	})
 	return out, nil
+}
+
+func summarize(dir, id string) (RunSummary, bool) {
+	tracePath := filepath.Join(dir, id+".jsonl")
+	sf, ok := readSummary(tracePath)
+	if !ok {
+		computed, err := computeSummary(tracePath)
+		if err != nil {
+			return RunSummary{}, false
+		}
+		sf = computed
+		writeSummary(tracePath, sf) // best-effort cache; ignore write errors
+	}
+
+	meta, _ := sim.LoadRunMetadata(tracePath)
+	nodes := 0
+	if meta != nil {
+		nodes = len(meta.Nodes)
+	}
+	finishedAt := sf.FinishedAt
+	return RunSummary{
+		ID: id, Seed: sf.Seed, Nodes: nodes, Status: sf.Status,
+		EventCount: sf.EventCount, ViolationCount: sf.ViolationCount,
+		FinishedAt: &finishedAt, TracePath: tracePath,
+		MetaKnown: meta != nil,
+	}, true
 }
 
 func computeSummary(tracePath string) (RunSummaryFile, error) {
@@ -128,8 +139,14 @@ func computeSummary(tracePath string) (RunSummaryFile, error) {
 	}
 
 	status := StatusPassed
+	if meta != nil && len(meta.Violations) > violCount {
+		violCount = len(meta.Violations)
+	}
 	if violCount > 0 {
 		status = StatusFailed
+	} else if meta != nil && uint64(count) < meta.MaxEvents {
+		// Nothing but an interruption ends a run early without a violation.
+		status = StatusStopped
 	}
 
 	finishedAt := time.Now()

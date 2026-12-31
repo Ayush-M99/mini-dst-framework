@@ -23,6 +23,7 @@ type StartRunRequest struct {
 	DropProbability float64 `json:"dropProbability,omitempty"`
 	MaxDelayTicks   uint64  `json:"maxDelayTicks,omitempty"`
 	StopOnViolation bool    `json:"stopOnViolation"`
+	InjectBug       string  `json:"injectBug,omitempty"`
 }
 
 type RunSummary struct {

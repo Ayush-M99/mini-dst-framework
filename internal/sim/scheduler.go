@@ -1,6 +1,7 @@
 package sim
 
 import (
+	"bytes"
 	"encoding/json"
 	"fmt"
 	"mini-dst/internal/config"
@@ -26,7 +27,15 @@ type Scheduler struct {
 	clientCmdSeq    uint64
 	control         *RunControl
 	liveSink        chan<- TraceEvent
+	timerGen        map[raft.NodeID]uint64
+	step            StepFunc
+	unrecorded      bool
+	lastState       map[raft.NodeID]json.RawMessage
 }
+
+// StepFunc is the state machine under test: raft.Step, or one of the broken
+// variants in bugs.go when the config asks for one.
+type StepFunc func(raft.NodeState, raft.Event) (raft.NodeState, []raft.Message)
 
 func NewScheduler(
 	queue *EventQueue,
@@ -38,6 +47,12 @@ func NewScheduler(
 	invChecker *invariantpkg.InvariantRegistry,
 	cfg config.SimConfig,
 ) *Scheduler {
+	step, err := BugStep(cfg.InjectedBug)
+	if err != nil {
+		// Callers taking a name from outside check it with BugStep first.
+		// Quietly testing correct Raft instead would hide the mistake.
+		panic(err)
+	}
 	return &Scheduler{
 		queue:           queue,
 		network:         network,
@@ -52,6 +67,9 @@ func NewScheduler(
 		eventsProcessed: 0,
 		maxEvents:       cfg.MaxEvents,
 		stopOnViolation: cfg.StopOnViolation,
+		timerGen:        make(map[raft.NodeID]uint64),
+		step:            step,
+		lastState:       make(map[raft.NodeID]json.RawMessage),
 	}
 }
 
@@ -121,6 +139,9 @@ func (s *Scheduler) Step() StepOutcome {
 	}
 
 	ev := s.queue.PopEvent()
+	if ev.Kind == EventTimerFire && ev.timerGen != s.timerGen[ev.TargetNode] {
+		return StepSkipped // re-armed or cancelled since it was scheduled
+	}
 	s.currentTime = ev.LogicalTime
 	s.network.SetClock(s.currentTime)
 
@@ -128,46 +149,11 @@ func (s *Scheduler) Step() StepOutcome {
 	if evPtr == nil {
 		return StepSkipped
 	}
-
-	node := s.cluster.GetNode(evPtr.TargetNode)
-	if node == nil {
+	if s.cluster.GetNode(evPtr.TargetNode) == nil {
 		return StepSkipped
 	}
 
-	before := s.cluster.Snapshot(evPtr.TargetNode)
-
-	raftEvent := s.translateToRaftEvent(*evPtr)
-	newState, outMsgs := raft.Step(*node, raftEvent)
-	s.cluster.SetNode(evPtr.TargetNode, newState)
-
-	after := s.cluster.Snapshot(evPtr.TargetNode)
-
-	detail, _ := json.Marshal(evPtr.Payload)
-	beforeJSON, _ := json.Marshal(before)
-	afterJSON, _ := json.Marshal(after)
-
-	violations := s.invChecker.CheckSafety(s.cluster)
-	for _, v := range violations {
-		s.recorder.RecordViolation(v)
-	}
-
-	recorded := s.recorder.Record(TraceEvent{
-		EventID:     evPtr.ID,
-		LogicalTime: s.currentTime,
-		NodeID:      evPtr.TargetNode,
-		EventKind:   evPtr.Kind,
-		EventDetail: detail,
-		StateBefore: beforeJSON,
-		StateAfter:  afterJSON,
-		OutMessages: outMsgs,
-		Violations:  violations,
-	})
-	if s.liveSink != nil {
-		select {
-		case s.liveSink <- recorded:
-		default:
-		}
-	}
+	before, after, outMsgs, violations := s.execute(*evPtr)
 
 	if s.stopOnViolation && len(violations) > 0 {
 		return StepHalted
@@ -177,34 +163,81 @@ func (s *Scheduler) Step() StepOutcome {
 		s.network.Send(msg, s.currentTime)
 	}
 
-	// Only arm a fresh timer when the previous one actually fired, or
-	// when this event changed the node's role (a brand-new leader needs
-	// its first heartbeat scheduled; a deposed leader needs an election
-	// timer). Rearming on every event — including ordinary message
-	// arrivals that don't change anything — flooded the queue with
-	// redundant timers that starved simulated time of real progress.
-	if evPtr.Kind == EventTimerFire || before.Role != after.Role {
-		s.scheduleNextTimer(evPtr.TargetNode)
-	}
+	s.updateTimer(evPtr.Kind, before, after)
 
 	if evPtr.Kind == EventClientRequest {
 		s.scheduleNextClientRequest()
 	}
 
-	for _, peer := range s.cluster.getAllNodesInternal() {
-		msgs := s.network.PollDue(peer.NodeID, s.currentTime)
-		for _, msg := range msgs {
-			s.AddEvent(Event{
-				Kind:        EventMessageArrival,
-				TargetNode:  peer.NodeID,
-				LogicalTime: s.currentTime,
-				Payload:     msg,
-			})
+	if len(outMsgs) > 0 {
+		for _, peer := range s.cluster.getAllNodesInternal() {
+			for _, pm := range s.network.Take(peer.NodeID) {
+				s.AddEvent(Event{
+					Kind:        EventMessageArrival,
+					TargetNode:  peer.NodeID,
+					LogicalTime: pm.DeliverTime,
+					Payload:     pm.Msg,
+				})
+			}
 		}
 	}
 
 	s.eventsProcessed++
 	return StepProcessed
+}
+
+// execute applies one event to its node, checks the safety invariants and
+// records the result. Live runs and replays share it.
+func (s *Scheduler) execute(ev Event) (before, after *raft.NodeState, outMsgs []raft.Message, violations []invariantpkg.InvariantViolation) {
+	before = s.cluster.Snapshot(ev.TargetNode)
+
+	newState, outMsgs := s.step(*s.cluster.GetNode(ev.TargetNode), s.translateToRaftEvent(ev))
+	s.cluster.SetNode(ev.TargetNode, newState)
+	s.cluster.Observe(ev.TargetNode, s.currentTime)
+
+	after = s.cluster.Snapshot(ev.TargetNode)
+	violations = s.invChecker.CheckSafety(s.cluster)
+
+	if s.unrecorded {
+		return before, after, outMsgs, violations
+	}
+
+	detail, _ := json.Marshal(ev.Payload)
+	// A node's state before this event is its state after its previous one, so
+	// the encoded copy is shared instead of being built and held twice.
+	beforeJSON, ok := s.lastState[ev.TargetNode]
+	if !ok {
+		beforeJSON, _ = json.Marshal(before)
+	}
+	afterJSON, _ := json.Marshal(after)
+	if bytes.Equal(beforeJSON, afterJSON) {
+		afterJSON = beforeJSON
+	}
+	s.lastState[ev.TargetNode] = afterJSON
+
+	recorded := s.recorder.Record(TraceEvent{
+		EventID:     ev.ID,
+		LogicalTime: s.currentTime,
+		NodeID:      ev.TargetNode,
+		EventKind:   ev.Kind,
+		EventDetail: detail,
+		StateBefore: beforeJSON,
+		StateAfter:  afterJSON,
+		OutMessages: outMsgs,
+		Violations:  violations,
+	})
+	// After Record, so each violation carries the index of the event that
+	// caused it and not the one before.
+	for _, v := range violations {
+		s.recorder.RecordViolation(v)
+	}
+	if s.liveSink != nil {
+		select {
+		case s.liveSink <- recorded:
+		default:
+		}
+	}
+	return before, after, outMsgs, violations
 }
 
 // Finish runs the end-of-run liveness checks and returns the trace. An
@@ -225,127 +258,6 @@ func (s *Scheduler) Run() []TraceEvent {
 		}
 	}
 	return s.Finish()
-}
-
-// RunReplay replays a trace exactly (used by minimizer)
-func (s *Scheduler) RunReplay(trace []TraceEvent) []TraceEvent {
-	s.injectInitialEvents()
-
-	// Build a map of trace events by ID for quick lookup
-	traceByID := make(map[uint64]TraceEvent)
-	for _, te := range trace {
-		traceByID[te.EventID] = te
-	}
-
-	// We replay events by iterating through the trace
-	for _, traceEvent := range trace {
-		if s.eventsProcessed >= s.maxEvents {
-			break
-		}
-
-		// Create event from trace
-		ev := Event{
-			ID:          traceEvent.EventID,
-			LogicalTime: traceEvent.LogicalTime,
-			Kind:        traceEvent.EventKind,
-			TargetNode:  traceEvent.NodeID,
-			Payload:     nil,
-		}
-
-		// Unmarshal payload
-		if len(traceEvent.EventDetail) > 0 {
-			switch traceEvent.EventKind {
-			case EventMessageArrival:
-				var msg raft.Message
-				json.Unmarshal(traceEvent.EventDetail, &msg)
-				ev.Payload = msg
-			case EventTimerFire:
-				var timerID TimerID
-				json.Unmarshal(traceEvent.EventDetail, &timerID)
-				ev.Payload = timerID
-			case EventNodeCrash, EventNodeRecover:
-				ev.Payload = nil
-			case EventClientRequest:
-				var cmd []byte
-				json.Unmarshal(traceEvent.EventDetail, &cmd)
-				ev.Payload = cmd
-			}
-		}
-
-		s.currentTime = ev.LogicalTime
-		s.network.SetClock(s.currentTime)
-
-		// Apply fault injection
-		evPtr := s.faultInject.MaybeMutate(ev, s.currentTime)
-		if evPtr == nil {
-			continue
-		}
-
-		node := s.cluster.GetNode(evPtr.TargetNode)
-		if node == nil {
-			continue
-		}
-
-		before := s.cluster.Snapshot(evPtr.TargetNode)
-
-		raftEvent := s.translateToRaftEvent(*evPtr)
-		newState, outMsgs := raft.Step(*node, raftEvent)
-		s.cluster.SetNode(evPtr.TargetNode, newState)
-
-		after := s.cluster.Snapshot(evPtr.TargetNode)
-
-		detail, _ := json.Marshal(evPtr.Payload)
-		beforeJSON, _ := json.Marshal(before)
-		afterJSON, _ := json.Marshal(after)
-
-		violations := s.invChecker.CheckSafety(s.cluster)
-		for _, v := range violations {
-			s.recorder.RecordViolation(v)
-		}
-
-		s.recorder.Record(TraceEvent{
-			EventID:     evPtr.ID,
-			LogicalTime: s.currentTime,
-			NodeID:      evPtr.TargetNode,
-			EventKind:   evPtr.Kind,
-			EventDetail: detail,
-			StateBefore: beforeJSON,
-			StateAfter:  afterJSON,
-			OutMessages: outMsgs,
-			Violations:  violations,
-		})
-
-		if s.stopOnViolation && len(violations) > 0 {
-			break
-		}
-
-		for _, msg := range outMsgs {
-			s.network.Send(msg, s.currentTime)
-		}
-
-		s.scheduleNextTimer(evPtr.TargetNode)
-
-		for _, peer := range s.cluster.getAllNodesInternal() {
-			msgs := s.network.PollDue(peer.NodeID, s.currentTime)
-			for _, msg := range msgs {
-				s.AddEvent(Event{
-					Kind:        EventMessageArrival,
-					TargetNode:  peer.NodeID,
-					LogicalTime: s.currentTime,
-					Payload:     msg,
-				})
-			}
-		}
-
-		s.eventsProcessed++
-	}
-
-	livenessViolations := s.invChecker.CheckLiveness(s.cluster, s.maxEvents)
-	for _, v := range livenessViolations {
-		s.recorder.RecordViolation(v)
-	}
-
-	return s.recorder.Trace()
 }
 
 func (s *Scheduler) translateToRaftEvent(ev Event) raft.Event {
@@ -401,13 +313,7 @@ func (s *Scheduler) injectInitialEvents() {
 
 	for _, node := range nodes {
 		if node.Role != raft.RoleLeader {
-			timeout := s.randomElectionTimeout()
-			s.AddEvent(Event{
-				Kind:        EventTimerFire,
-				TargetNode:  node.NodeID,
-				LogicalTime: s.currentTime + timeout,
-				Payload:     TimerElection,
-			})
+			s.armTimer(node.NodeID, TimerElection, s.randomElectionTimeout())
 		}
 	}
 
@@ -418,6 +324,10 @@ func (s *Scheduler) injectInitialEvents() {
 
 	s.scheduleNextClientRequest()
 }
+
+// clientSlowdown is how many client requests are sent before the gap between
+// them grows fourfold.
+const clientSlowdown = 32
 
 // scheduleNextClientRequest seeds a deterministic client write against a
 // randomly chosen node. If that node isn't the leader when the event fires,
@@ -439,6 +349,10 @@ func (s *Scheduler) scheduleNextClientRequest() {
 
 	const minInterval, maxInterval = 80, 200
 	interval := minInterval + s.rng.Uint64()%(maxInterval-minInterval+1)
+	// Writes thin out as the run gets longer. Every trace event stores its
+	// node's whole log and there is no log compaction, so a constant write
+	// rate would make trace size grow with the square of the run length.
+	interval <<= 2 * min(s.clientCmdSeq/clientSlowdown, 16)
 
 	s.AddEvent(Event{
 		Kind:        EventClientRequest,
@@ -457,26 +371,46 @@ func (s *Scheduler) randomElectionTimeout() uint64 {
 	return min + s.rng.Uint64()%(max-min+1)
 }
 
+// updateTimer decides, after an event, whether the node's timer keeps running,
+// starts over or stops.
+//
+// Each node has exactly one live timer. Arming a new one invalidates the old
+// one through timerGen: leaving old timers in the queue made them pile up with
+// every role change, until elections ran dozens of times faster than the
+// configured timeout.
+func (s *Scheduler) updateTimer(kind EventKind, before, after *raft.NodeState) {
+	if after.Crashed {
+		s.timerGen[after.NodeID]++
+		return
+	}
+	if kind == EventTimerFire ||
+		before.Role != after.Role ||
+		before.ElectionResets != after.ElectionResets ||
+		before.Crashed {
+		s.scheduleNextTimer(after.NodeID)
+	}
+}
+
 func (s *Scheduler) scheduleNextTimer(nodeID raft.NodeID) {
 	node := s.cluster.GetNode(nodeID)
 	if node == nil {
 		return
 	}
-
 	if node.Role == raft.RoleLeader {
-		s.AddEvent(Event{
-			Kind:        EventTimerFire,
-			TargetNode:  nodeID,
-			LogicalTime: s.currentTime + s.config.Cluster.HeartbeatTick,
-			Payload:     TimerHeartbeat,
-		})
+		s.armTimer(nodeID, TimerHeartbeat, s.config.Cluster.HeartbeatTick)
 	} else {
-		timeout := s.randomElectionTimeout()
-		s.AddEvent(Event{
-			Kind:        EventTimerFire,
-			TargetNode:  nodeID,
-			LogicalTime: s.currentTime + timeout,
-			Payload:     TimerElection,
-		})
+		s.armTimer(nodeID, TimerElection, s.randomElectionTimeout())
 	}
+}
+
+// armTimer replaces whatever timer the node had.
+func (s *Scheduler) armTimer(nodeID raft.NodeID, id TimerID, timeout uint64) {
+	s.timerGen[nodeID]++
+	s.AddEvent(Event{
+		Kind:        EventTimerFire,
+		TargetNode:  nodeID,
+		LogicalTime: s.faultInject.TimerDeadline(nodeID, s.currentTime, timeout),
+		Payload:     id,
+		timerGen:    s.timerGen[nodeID],
+	})
 }

@@ -1,6 +1,10 @@
 package config
 
 import (
+	"bytes"
+	"fmt"
+	"io"
+	"math"
 	"os"
 
 	"gopkg.in/yaml.v3"
@@ -28,6 +32,10 @@ type SimConfig struct {
 	MaxEvents       uint64
 	StopOnViolation bool
 	OutputPath      string
+
+	// InjectedBug names a deliberate Raft bug to run with (see sim.BugNames).
+	// Empty means the real implementation.
+	InjectedBug string
 }
 
 // faultConfigYAML mirrors the on-disk schema (snake_case, a bare hex/int
@@ -54,7 +62,9 @@ func LoadFaultConfig(path string) (FaultConfig, error) {
 	}
 
 	var raw faultConfigYAML
-	if err := yaml.Unmarshal(data, &raw); err != nil {
+	dec := yaml.NewDecoder(bytes.NewReader(data))
+	dec.KnownFields(true) // a misspelled setting must not quietly mean "no fault"
+	if err := dec.Decode(&raw); err != nil && err != io.EOF {
 		return FaultConfig{}, err
 	}
 
@@ -75,5 +85,64 @@ func LoadFaultConfig(path string) (FaultConfig, error) {
 			RecoverTime: ce.RecoverTime,
 		}
 	}
-	return fc, nil
+	return fc, fc.Validate()
+}
+
+// MaxTicks bounds every configurable duration, far beyond any useful value, so
+// that adding one to the logical clock can never overflow.
+const MaxTicks = 1_000_000_000
+
+// Validate rejects settings that would silently do something other than what
+// was asked for.
+func (fc FaultConfig) Validate() error {
+	if !(fc.DropProbability >= 0 && fc.DropProbability <= 1) {
+		return fmt.Errorf("drop probability must be between 0 and 1, got %v", fc.DropProbability)
+	}
+	if fc.MaxDelayTicks > MaxTicks {
+		return fmt.Errorf("max delay must be at most %d ticks, got %d", uint64(MaxTicks), fc.MaxDelayTicks)
+	}
+	for node, skew := range fc.ClockSkew {
+		if skew > MaxTicks || skew < -MaxTicks {
+			return fmt.Errorf("clock skew of node %s must be within %d ticks, got %d", node, int64(MaxTicks), skew)
+		}
+	}
+	type outage struct{ from, to uint64 }
+	outages := make(map[raft.NodeID][]outage)
+	for _, ce := range fc.CrashSchedule {
+		if ce.RecoverTime != 0 && ce.RecoverTime <= ce.CrashTime {
+			return fmt.Errorf("node %s: recover_time %d must be after crash_time %d (or 0 to stay down)", ce.NodeID, ce.RecoverTime, ce.CrashTime)
+		}
+		// Overlapping outages would silently cut each other short: the first
+		// recovery brings the node back while another entry says it is down.
+		now := outage{ce.CrashTime, ce.RecoverTime}
+		if now.to == 0 {
+			now.to = math.MaxUint64
+		}
+		for _, o := range outages[ce.NodeID] {
+			if now.from < o.to && o.from < now.to {
+				return fmt.Errorf("node %s: the outages starting at %d and %d overlap", ce.NodeID, o.from, now.from)
+			}
+		}
+		outages[ce.NodeID] = append(outages[ce.NodeID], now)
+	}
+	return nil
+}
+
+// ValidateNodes checks that every node a fault refers to is in the cluster.
+func (fc FaultConfig) ValidateNodes(nodes []raft.NodeID) error {
+	known := make(map[raft.NodeID]bool, len(nodes))
+	for _, n := range nodes {
+		known[n] = true
+	}
+	for n := range fc.ClockSkew {
+		if !known[n] {
+			return fmt.Errorf("clock_skew names node %q, which is not in the cluster", n)
+		}
+	}
+	for _, ce := range fc.CrashSchedule {
+		if !known[ce.NodeID] {
+			return fmt.Errorf("crash_schedule names node %q, which is not in the cluster", ce.NodeID)
+		}
+	}
+	return nil
 }

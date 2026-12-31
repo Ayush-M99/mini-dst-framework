@@ -1,0 +1,5 @@
+# Messages can take nearly as long as an election timeout, so replies often
+# arrive after the term they belong to. Catches the bugs stale-votes,
+# blind-vote and truncate-always.
+max_delay_ticks: 250
+drop_probability: 0.1

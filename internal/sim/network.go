@@ -54,23 +54,22 @@ func (n *FakeNetwork) deliverImmediate(msg raft.Message, now uint64) {
 func (n *FakeNetwork) SetClock(t uint64) {
 }
 
-func (n *FakeNetwork) PollDue(node raft.NodeID, now uint64) []raft.Message {
-	pending := n.pending[node]
-	var ready []raft.Message
-	var remaining []PendingMessage
-
-	for _, pm := range pending {
-		if pm.DeliverTime <= now {
-			if !pm.Dropped {
-				ready = append(ready, pm.Msg)
-			}
-		} else {
-			remaining = append(remaining, pm)
+// Take removes and returns the messages in flight to node that will arrive,
+// each with its delivery time, in the order they were sent. Dropped messages
+// are discarded here.
+//
+// The scheduler queues every arrival at its own delivery time. Polling for due
+// messages after each event instead would hold a message back until something
+// else happened to run, turning a 5-tick delay into a 50-tick one.
+func (n *FakeNetwork) Take(node raft.NodeID) []PendingMessage {
+	var arriving []PendingMessage
+	for _, pm := range n.pending[node] {
+		if !pm.Dropped {
+			arriving = append(arriving, pm)
 		}
 	}
-
-	n.pending[node] = remaining
-	return ready
+	delete(n.pending, node)
+	return arriving
 }
 
 func (n *FakeNetwork) GetClockSkew(node raft.NodeID) int64 {

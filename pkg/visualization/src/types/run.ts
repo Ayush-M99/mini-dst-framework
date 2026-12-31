@@ -7,6 +7,8 @@ export interface StartRunRequest {
   dropProbability?: number;
   maxDelayTicks?: number;
   stopOnViolation: boolean;
+  /** Runs a deliberately broken Raft; names come from sim.BugNames in Go. */
+  injectBug?: string;
 }
 
 export interface RunSummary {
