@@ -37,5 +37,5 @@ func main() {
 
 	addr := net.JoinHostPort(*host, *port)
 	fmt.Printf("mini-dst server listening on %s (traces dir: %s)\n", addr, *tracesDir)
-	log.Fatal(http.ListenAndServe(addr, mux))
+	log.Fatal(http.ListenAndServe(addr, api.LocalOnly(mux)))
 }

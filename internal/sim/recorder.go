@@ -16,6 +16,7 @@ type Recorder struct {
 	encoder     *json.Encoder
 	eventIndex  uint64
 	writeErr    error
+	discard     bool
 
 	// Atomic mirrors of the two counters above, so a reader on another
 	// goroutine (the HTTP/WebSocket layer) can report true totals without
@@ -45,11 +46,18 @@ func NewRecorder(outputPath string, stopOnViolation bool) (*Recorder, error) {
 	}, nil
 }
 
+// DiscardTrace stops the recorder from also holding every event in memory, so a
+// run needs no more memory than its trace file needs disk. Trace then returns
+// nothing; use ExecutedCount for the number of events.
+func (r *Recorder) DiscardTrace() { r.discard = true }
+
 func (r *Recorder) Record(ev TraceEvent) TraceEvent {
 	ev.EventID = r.eventIndex
 	r.eventIndex++
 	r.executed.Store(r.eventIndex)
-	r.trace = append(r.trace, ev)
+	if !r.discard {
+		r.trace = append(r.trace, ev)
+	}
 
 	if r.encoder != nil {
 		if err := r.encoder.Encode(ev); err != nil && r.writeErr == nil {

@@ -47,5 +47,5 @@ export function backendLimits(): { maxEvents: number; minNodes: number; maxNodes
   }
   // The server writes traces to disk and streams them, so its ceiling is
   // disk and patience rather than tab memory.
-  return { maxEvents: 5_000_000, minNodes: 3, maxNodes: 9 };
+  return { maxEvents: 1_000_000, minNodes: 3, maxNodes: 9 };
 }

@@ -8,6 +8,7 @@ import Monitor from './pages/Monitor';
 import Runner from './pages/Runner';
 import History from './pages/History';
 import Logs from './pages/Logs';
+import NotFound from './pages/NotFound';
 
 // The landing page is the front door and deliberately sits outside the
 // operator shell: it carries its own nav and runs full-bleed. Everything
@@ -43,6 +44,7 @@ function App() {
           <Route path="/history" element={<History />} />
           <Route path="/logs" element={<Logs />} />
           <Route path="/logs/:runId" element={<Logs />} />
+          <Route path="*" element={<NotFound />} />
         </Route>
       </Routes>
     </BrowserRouter>

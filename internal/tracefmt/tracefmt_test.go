@@ -150,3 +150,15 @@ func TestFormatLogLine_ConsecutiveEventsAreDistinguishable(t *testing.T) {
 		t.Errorf("expected %d distinct lines, got %d: %v", len(kinds), len(seen), seen)
 	}
 }
+
+func TestFormatLogLine_CrashedNodeLosesMessages(t *testing.T) {
+	down := []byte(`{"Role":0,"Crashed":true}`)
+	crash := sim.TraceEvent{NodeID: "n1", EventKind: sim.EventNodeCrash, StateBefore: []byte(`{"Role":2}`), StateAfter: down}
+	lost := sim.TraceEvent{NodeID: "n1", EventKind: sim.EventMessageArrival, StateBefore: down, StateAfter: down,
+		EventDetail: []byte(`{"From":"n2","To":"n1","Term":3,"Type":2,"Payload":{}}`)}
+	for ev, want := range map[*sim.TraceEvent]string{&crash: "CRASHED", &lost: "is down, lost AppendEntries"} {
+		if line := LogLine(*ev, DecodeSnapshot(ev.StateBefore), DecodeSnapshot(ev.StateAfter)); !strings.Contains(line, want) {
+			t.Errorf("%q does not contain %q", line, want)
+		}
+	}
+}

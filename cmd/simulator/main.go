@@ -51,6 +51,28 @@ func saveRunMetadata(cfg config.SimConfig, faultConfigPath, tracePath string) er
 	return sim.SaveRunMetadata(sim.BuildRunMetadata(cfg, faultConfigPath), tracePath)
 }
 
+// parseFlags also rejects stray arguments. Go stops at the first one, so every
+// flag after it would be ignored without a word.
+func parseFlags(fs *flag.FlagSet, args []string) {
+	fs.Parse(args)
+	if fs.NArg() > 0 {
+		fatal("unexpected argument %q", fs.Arg(0))
+	}
+}
+
+// nodesInTrace reads the cluster size off a trace that has no metadata: every
+// node knows all its peers from the start.
+func nodesInTrace(trace []sim.TraceEvent) int {
+	if len(trace) == 0 {
+		return 0
+	}
+	var st raft.NodeState
+	if json.Unmarshal(trace[0].StateBefore, &st) != nil {
+		return 0
+	}
+	return len(st.ClusterNodes())
+}
+
 func fatal(format string, args ...interface{}) {
 	fmt.Fprintf(os.Stderr, "Error: "+format+"\n", args...)
 	os.Exit(1)
@@ -98,7 +120,7 @@ func simulateCmd(args []string) {
 	faultConfig := fs.String("fault-config", "", "Fault config YAML file")
 	output := fs.String("output", "trace.jsonl", "Output trace file")
 	bug := fs.String("inject-bug", "", "Run a deliberately broken Raft: "+strings.Join(sim.BugNames(), ", "))
-	fs.Parse(args)
+	parseFlags(fs, args)
 	requireBug(*bug)
 	requireNodes(*nodes)
 
@@ -165,13 +187,21 @@ func simulateCmd(args []string) {
 		cfg,
 	)
 
-	trace := scheduler.Run()
+	recorder.DiscardTrace()
+	scheduler.Run()
 	violations := recorder.Violations()
 	if err := recorder.Close(); err != nil {
 		fatal("%v", err)
 	}
+	meta := sim.BuildRunMetadata(cfg, *faultConfig)
+	for _, v := range violations {
+		meta.Violations = append(meta.Violations, v.InvariantName)
+	}
+	if err := sim.SaveRunMetadata(meta, *output); err != nil {
+		fmt.Fprintf(os.Stderr, "Warning: failed to write run metadata: %v\n", err)
+	}
 
-	fmt.Printf("Simulation complete: %d events processed\n", len(trace))
+	fmt.Printf("Simulation complete: %d events processed\n", recorder.ExecutedCount())
 	if len(violations) > 0 {
 		fmt.Printf("VIOLATIONS FOUND: %d\n", len(violations))
 		for _, v := range violations {
@@ -190,13 +220,16 @@ func batchCmd(args []string) {
 	output := fs.String("output", "results.json", "Output results file")
 	bug := fs.String("inject-bug", "", "Run a deliberately broken Raft: "+strings.Join(sim.BugNames(), ", "))
 	faultConfig := fs.String("fault-config", "", "Fault config YAML file")
-	fs.Parse(args)
+	parseFlags(fs, args)
 
 	requireBug(*bug)
+	if *seeds < 1 {
+		fatal("-seeds must be at least 1, got %d", *seeds)
+	}
 
 	var seedList []uint64
 	for i := 0; i < *seeds; i++ {
-		seedList = append(seedList, uint64(0x123456789ABCDEF+i))
+		seedList = append(seedList, uint64(0x123456789ABCDEF)+uint64(i))
 	}
 
 	cfg := config.SimConfig{
@@ -262,7 +295,7 @@ func replayCmd(args []string) {
 	seed := fs.Uint64("seed", 0x123456789ABCDEF, "Random seed (must match the original run; auto-filled from <input>.meta.json if present)")
 	nodes := fs.Int("nodes", 5, "Number of nodes (must match the original run)")
 	faultConfig := fs.String("fault-config", "", "Fault config YAML file (must match the original run)")
-	fs.Parse(args)
+	parseFlags(fs, args)
 
 	explicit := map[string]bool{}
 	fs.Visit(func(f *flag.Flag) { explicit[f.Name] = true })
@@ -277,6 +310,7 @@ func replayCmd(args []string) {
 		if !explicit["nodes"] {
 			*nodes = len(meta.Nodes)
 		}
+		explicit["nodes"] = true
 		bug = meta.InjectedBug
 	}
 	requireBug(bug)
@@ -300,6 +334,9 @@ func replayCmd(args []string) {
 		original = append(original, event)
 	}
 	fmt.Printf("Loaded %d events from %s\n", len(original), *input)
+	if n := nodesInTrace(original); n > 0 && !explicit["nodes"] {
+		*nodes = n
+	}
 
 	cfg := config.SimConfig{
 		Cluster: raft.RaftConfig{
@@ -390,7 +427,7 @@ func exportCmd(args []string) {
 	fs := flag.NewFlagSet("export", flag.ExitOnError)
 	input := fs.String("input", "trace.jsonl", "Input trace file")
 	output := fs.String("output", "./pkg/visualization/public/trace.json", "Output JSON file for visualizer")
-	fs.Parse(args)
+	parseFlags(fs, args)
 
 	fmt.Printf("Exporting %s -> %s\n", *input, *output)
 
@@ -449,7 +486,7 @@ func minimizeCmd(args []string) {
 	seed := fs.Uint64("seed", 0x123456789ABCDEF, "Random seed (must match the original run; auto-filled from <input>.meta.json if present)")
 	nodes := fs.Int("nodes", 5, "Number of nodes (must match the original run)")
 	faultConfig := fs.String("fault-config", "", "Fault config YAML file (must match the original run)")
-	fs.Parse(args)
+	parseFlags(fs, args)
 
 	explicit := map[string]bool{}
 	fs.Visit(func(f *flag.Flag) { explicit[f.Name] = true })
@@ -464,6 +501,7 @@ func minimizeCmd(args []string) {
 		if !explicit["nodes"] {
 			*nodes = len(meta.Nodes)
 		}
+		explicit["nodes"] = true
 		bug = meta.InjectedBug
 	}
 	requireBug(bug)
@@ -490,6 +528,9 @@ func minimizeCmd(args []string) {
 	}
 
 	fmt.Printf("Original trace: %d events\n", len(trace))
+	if n := nodesInTrace(trace); n > 0 && !explicit["nodes"] {
+		*nodes = n
+	}
 
 	// Check that the original trace has the target violation
 	hasViolation := false

@@ -5,6 +5,7 @@ import (
 	"encoding/binary"
 	"fmt"
 	"log"
+	"os"
 	"path/filepath"
 	"sort"
 	"strconv"
@@ -27,15 +28,17 @@ const replayBufferSize = 120
 // them a single bad request can exhaust memory.
 const (
 	maxNodes        = 99
-	maxEventsPerRun = 5_000_000
+	maxEventsPerRun = 1_000_000
+	maxActiveRuns   = 4
 )
+
+// ErrTooManyRuns means that starting one more run has to wait for another to end.
+var ErrTooManyRuns = fmt.Errorf("%d runs are already active; stop one or wait for it to finish", maxActiveRuns)
 
 type managedRun struct {
 	mu         sync.Mutex
 	summary    RunSummary
 	control    *sim.RunControl
-	trace      []sim.TraceEvent
-	meta       *sim.RunMetadata
 	nodeStatus map[string]NodeStatus
 	// Set while the run is executing. Read for authoritative live counters:
 	// the delivered-event tally under-reports because the live sink drops
@@ -212,11 +215,23 @@ func (m *Manager) StartRun(req StartRunRequest) (*RunSummary, error) {
 	}
 
 	m.mu.Lock()
+	active := 0
+	for _, other := range m.runs {
+		other.mu.Lock()
+		if !other.finished {
+			active++
+		}
+		other.mu.Unlock()
+	}
+	if active >= maxActiveRuns {
+		m.mu.Unlock()
+		return nil, ErrTooManyRuns
+	}
 	m.runs[id] = run
+	m.running.Add(1)
 	m.mu.Unlock()
 
 	summaryCopy := run.summary // before the run starts changing it
-	m.running.Add(1)
 	go func() {
 		defer m.running.Done()
 		m.runScheduler(run, cfg, tracePath)
@@ -263,9 +278,7 @@ func (m *Manager) runScheduler(run *managedRun, cfg config.SimConfig, tracePath 
 
 	meta := sim.BuildRunMetadata(cfg, "")
 	sim.SaveRunMetadata(meta, tracePath)
-	run.mu.Lock()
-	run.meta = &meta
-	run.mu.Unlock()
+	recorder.DiscardTrace()
 
 	reg := invariantpkg.DefaultRegistry()
 
@@ -298,10 +311,10 @@ func (m *Manager) runScheduler(run *managedRun, cfg config.SimConfig, tracePath 
 					flush()
 					return
 				}
+				// Only the ticker flushes. Publishing by size sent a fast run's
+				// browser hundreds of updates a second, each redrawing the page,
+				// until its Pause button could hardly be clicked.
 				batch = append(batch, ev)
-				if len(batch) >= 25 {
-					flush()
-				}
 			case <-ticker.C:
 				flush()
 			}
@@ -331,9 +344,8 @@ func (m *Manager) runScheduler(run *managedRun, cfg config.SimConfig, tracePath 
 	finishedAt := time.Now()
 	run.summary.FinishedAt = &finishedAt
 	run.finished = true
-	// The live sink drops events under load; the recorder has all of them.
-	run.trace = recorder.Trace()
-	run.summary.EventCount = len(run.trace)
+	run.recorder = nil
+	run.summary.EventCount = int(recorder.ExecutedCount())
 	run.summary.ViolationCount = len(violations)
 	eventCount, violationCount := run.summary.EventCount, run.summary.ViolationCount
 	run.mu.Unlock()
@@ -415,20 +427,14 @@ func (m *Manager) Stop(id string) error {
 // liveCountsLocked returns the true executed-event and violation totals.
 // Caller must hold r.mu.
 //
-// len(r.trace) counts only what reached the live consumer, and the sink
-// deliberately drops events when it is full — on a fast run that under-reports
-// by tens of percent, which is why the UI could show 136k events for a run
-// that had actually executed 205k.
+// They come from the recorder: the live stream deliberately drops events when it
+// is full, so counting what arrived there under-reports a fast run by tens of
+// percent.
 func (r *managedRun) liveCountsLocked() (int, int) {
-	if r.recorder != nil {
-		return int(r.recorder.ExecutedCount()), int(r.recorder.ViolationCount())
+	if r.recorder == nil {
+		return r.summary.EventCount, r.summary.ViolationCount
 	}
-	events := len(r.trace)
-	violations := 0
-	for _, ev := range r.trace {
-		violations += len(ev.Violations)
-	}
-	return events, violations
+	return int(r.recorder.ExecutedCount()), int(r.recorder.ViolationCount())
 }
 
 // publishSnapshot pushes the authoritative counters at a moment the run
@@ -465,11 +471,22 @@ func (r *managedRun) publishSnapshot(status RunStatus) {
 func (m *Manager) GetSummary(id string) (RunSummary, bool) {
 	run, ok := m.get(id)
 	if !ok {
-		return RunSummary{}, false
+		return m.summaryFromDisk(id)
 	}
 	run.mu.Lock()
 	defer run.mu.Unlock()
 	return run.currentSummaryLocked(), true
+}
+
+// summaryFromDisk finds a run of an earlier session, which ListRuns also shows.
+func (m *Manager) summaryFromDisk(id string) (RunSummary, bool) {
+	if !validRunID(id) {
+		return RunSummary{}, false
+	}
+	if _, err := os.Stat(filepath.Join(m.tracesDir, id+".jsonl")); err != nil {
+		return RunSummary{}, false
+	}
+	return summarize(m.tracesDir, id)
 }
 
 // currentSummaryLocked fills in live counts while the run is executing. Caller
@@ -483,11 +500,6 @@ func (r *managedRun) currentSummaryLocked() RunSummary {
 }
 
 func (m *Manager) ListRuns() ([]RunSummary, error) {
-	history, err := ScanHistory(m.tracesDir)
-	if err != nil {
-		return nil, err
-	}
-
 	m.mu.Lock()
 	active := make(map[string]RunSummary, len(m.runs))
 	for id, run := range m.runs {
@@ -497,13 +509,16 @@ func (m *Manager) ListRuns() ([]RunSummary, error) {
 	}
 	m.mu.Unlock()
 
-	out := make([]RunSummary, 0, len(history)+len(active))
-	for _, h := range history {
-		if _, isActive := active[h.ID]; isActive {
-			continue // in-memory summary is authoritative while the run is alive
-		}
-		out = append(out, h)
+	// Runs of this session are left out of the scan. Their summary in memory is
+	// the right one, and scanning a run in progress would read its whole growing
+	// trace and store a summary of an unfinished run.
+	history, err := scanHistory(m.tracesDir, func(id string) bool { _, ok := active[id]; return ok })
+	if err != nil {
+		return nil, err
 	}
+
+	out := make([]RunSummary, 0, len(history)+len(active))
+	out = append(out, history...)
 	for _, a := range active {
 		out = append(out, a)
 	}

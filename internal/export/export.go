@@ -30,31 +30,36 @@ type VizOutput struct {
 func Convert(trace []sim.TraceEvent, meta *sim.RunMetadata) VizOutput {
 	vizTrace := make([]VizTraceEvent, len(trace))
 	for i, e := range trace {
-		var before, after map[string]interface{}
-		json.Unmarshal(e.StateBefore, &before)
-		json.Unmarshal(e.StateAfter, &after)
-
-		outMsgs := make([]interface{}, len(e.OutMessages))
-		for j, msg := range e.OutMessages {
-			outMsgs[j] = msg
-		}
-
-		violations := make([]interface{}, len(e.Violations))
-		for j, v := range e.Violations {
-			violations[j] = v
-		}
-
-		vizTrace[i] = VizTraceEvent{
-			EventID:     e.EventID,
-			LogicalTime: e.LogicalTime,
-			NodeID:      string(e.NodeID),
-			EventKind:   fmt.Sprintf("%d", e.EventKind),
-			EventDetail: e.EventDetail,
-			StateBefore: before,
-			StateAfter:  after,
-			OutMessages: outMsgs,
-			Violations:  violations,
-		}
+		vizTrace[i] = ConvertEvent(e)
 	}
 	return VizOutput{Meta: meta, Events: vizTrace}
+}
+
+// ConvertEvent converts a single event; see Convert.
+func ConvertEvent(e sim.TraceEvent) VizTraceEvent {
+	var before, after map[string]interface{}
+	json.Unmarshal(e.StateBefore, &before)
+	json.Unmarshal(e.StateAfter, &after)
+
+	outMsgs := make([]interface{}, len(e.OutMessages))
+	for j, msg := range e.OutMessages {
+		outMsgs[j] = msg
+	}
+
+	violations := make([]interface{}, len(e.Violations))
+	for j, v := range e.Violations {
+		violations[j] = v
+	}
+
+	return VizTraceEvent{
+		EventID:     e.EventID,
+		LogicalTime: e.LogicalTime,
+		NodeID:      string(e.NodeID),
+		EventKind:   fmt.Sprintf("%d", e.EventKind),
+		EventDetail: e.EventDetail,
+		StateBefore: before,
+		StateAfter:  after,
+		OutMessages: outMsgs,
+		Violations:  violations,
+	}
 }

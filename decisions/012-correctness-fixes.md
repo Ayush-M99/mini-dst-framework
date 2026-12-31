@@ -55,10 +55,23 @@ A testing tool has to be right about all three before its results mean anything.
 - `cmd/server` listens on 127.0.0.1 by default and refuses other origins.
 - Impossible settings are rejected instead of silently doing something else.
 
+**Second pass** (an audit of the result of the first)
+- The export endpoint could read any `.jsonl` file on the machine through `..` in the run ID.
+- Another website could reach the server by DNS rebinding, or pause and stop runs.
+- Runs kept every event in memory; a few large ones exhausted the machine. Traces now go to disk only,
+  at most four runs execute at once, and one run is limited to 1,000,000 events (was 5,000,000).
+- Opening History during a run re-read its growing trace and could store a wrong summary. Interrupted
+  runs, and batch runs that violated only liveness, were listed as passed.
+- Misspelled settings, overlapping outages, overflowing durations and stray arguments were ignored
+  silently. All are errors now.
+- Fast runs sent the browser hundreds of updates a second, which made Pause hard to click.
+- Unknown pages were blank, and several pages scrolled sideways on phones.
+
 ## Consequences
 - **Every seed produces a different trace than before.** Old trace files still
   open and export, but don't replay to the same states.
 - `cmd/server` needs `-host 0.0.0.0` to be reachable from other machines.
+- Fault configs that relied on an unknown key being ignored no longer load.
 - Trace events gain two optional state fields, `ElectionResets` and `Crashed`.
 - Simulated time now advances much further per event, so logs and traces grow
   larger. Client writes thin out over a run to limit that.

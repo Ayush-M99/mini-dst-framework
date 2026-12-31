@@ -2,6 +2,8 @@ package api
 
 import (
 	"encoding/json"
+	"errors"
+	"io"
 	"net/http"
 )
 
@@ -43,11 +45,17 @@ func (s *Server) handleStartRun(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 	var req StartRunRequest
-	if err := json.NewDecoder(r.Body).Decode(&req); err != nil {
+	dec := json.NewDecoder(http.MaxBytesReader(w, r.Body, 1<<16))
+	dec.DisallowUnknownFields() // a misspelled setting must not be dropped silently
+	if err := dec.Decode(&req); err != nil {
 		http.Error(w, err.Error(), http.StatusBadRequest)
 		return
 	}
 	summary, err := s.mgr.StartRun(req)
+	if errors.Is(err, ErrTooManyRuns) {
+		http.Error(w, err.Error(), http.StatusTooManyRequests)
+		return
+	}
 	if err != nil {
 		http.Error(w, err.Error(), http.StatusBadRequest)
 		return
@@ -101,10 +109,18 @@ func (s *Server) handleStop(w http.ResponseWriter, r *http.Request) {
 }
 
 func (s *Server) handleExport(w http.ResponseWriter, r *http.Request) {
-	out, err := s.mgr.Export(r.PathValue("id"))
-	if err != nil {
-		http.Error(w, err.Error(), http.StatusNotFound)
-		return
+	started := false
+	err := s.mgr.WriteExport(r.PathValue("id"), func() io.Writer {
+		started = true
+		w.Header().Set("Content-Type", "application/json")
+		return w
+	})
+	switch {
+	case err != nil && !started:
+		http.Error(w, "run not found", http.StatusNotFound)
+	case err != nil:
+		// Too late for a status code. Cutting the connection is what tells the
+		// client that the document is incomplete.
+		panic(http.ErrAbortHandler)
 	}
-	writeJSON(w, http.StatusOK, out)
 }

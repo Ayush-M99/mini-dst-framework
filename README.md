@@ -642,7 +642,7 @@ the Go server or to WASM:
 
 | Backend | Used by | Event ceiling |
 |---|---|---|
-| `server` | `mini-dst` binary, local dev | 5,000,000 |
+| `server` | `mini-dst` binary, local dev | 1,000,000, and 4 runs at a time |
 | `wasm` | Static/Vercel deployment | 40,000 (tab memory) |
 
 ---
@@ -704,10 +704,12 @@ go vet ./...
 go test ./...
 ```
 
-Besides unit tests for every package, two tests in `internal/sim` carry most of the weight:
+Besides unit tests for every package, three tests carry most of the weight:
 
-- `TestRaftIsSafeUnderFaults` runs correct Raft through loss, long delays, skewed clocks and crash
+- `TestRaftIsSafeUnderFaults` in `internal/sim` runs correct Raft through loss, long delays, skewed clocks and crash
   storms over many seeds. No safety invariant may ever fire.
+- `TestRandomWalks` in `internal/raft` drives raw nodes through loss, duplication, reordering and
+  crashes with its own checks, sharing no code with the simulator or the invariants.
 - `TestInvariantsCatchPlantedBugs` runs each planted bug and requires the invariants to notice.
   Without it, the first test would also pass with checkers that check nothing.
 
@@ -731,6 +733,10 @@ Written down rather than smoothed over.
 6. **No Playwright E2E in the repo yet.** The UI is verified by hand against `docs/UI-RUBRIC.md`.
 7. **Single-user tool with no authentication.** It listens on localhost only and refuses requests
    from other websites. `cmd/server -host` can widen that; do so only on a network you trust.
+8. **The Log Explorer loads the whole trace into the browser.** It is comfortable to about 40,000
+   events. For longer runs use the `.jsonl` file with `jq` or the CLI.
+9. **`react-router` 6 has open advisories** whose fix is a major version. They concern slow matching of
+   hostile URLs, which here only the user can type.
 
 ### Things that were found and fixed
 

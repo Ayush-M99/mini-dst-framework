@@ -33,6 +33,9 @@ type RunMetadata struct {
 	// InjectedBug names the deliberate Raft bug the run used, if any. A replay
 	// has to run the same broken state machine to reproduce the trace.
 	InjectedBug string `json:"injected_bug,omitempty"`
+	// Violations names what the run violated, once it is over. Liveness
+	// violations belong to no single event, so the trace alone lacks them.
+	Violations []string `json:"violations,omitempty"`
 }
 
 type CrashEventMeta struct {

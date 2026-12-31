@@ -238,3 +238,89 @@ func TestViolationIndexPointsAtItsEvent(t *testing.T) {
 	}
 	t.Fatal("no violation found")
 }
+
+// Alone in its cluster, nothing reaches the node that could restart its timer,
+// so only cancelling the timer keeps it quiet while it is down.
+func TestCrashCancelsTimer(t *testing.T) {
+	cfg := config.SimConfig{Cluster: testClusterConfig(1), MaxEvents: 100}
+	cfg.Faults.Seed = 1
+	cfg.Faults.CrashSchedule = []config.CrashEvent{{NodeID: "n1", CrashTime: 10, RecoverTime: 5000}}
+	s, _ := build(t, cfg)
+	afterRecovery := false
+	for _, ev := range s.Run() {
+		if ev.EventKind != EventTimerFire {
+			continue
+		}
+		if ev.LogicalTime < 5000 {
+			t.Fatalf("timer fired at %d on a crashed node", ev.LogicalTime)
+		}
+		afterRecovery = true
+	}
+	if !afterRecovery {
+		t.Fatal("the timer must start again on recovery")
+	}
+}
+
+func TestNoLivenessExpectedWithoutMajority(t *testing.T) {
+	var faults config.FaultConfig
+	for _, n := range testNodes[:3] {
+		faults.CrashSchedule = append(faults.CrashSchedule, config.CrashEvent{NodeID: n, CrashTime: 400})
+	}
+	leaderless := false
+	for seed := uint64(1); seed <= 8; seed++ {
+		trace, rec, _ := run(t, seed, 2000, faults, "")
+		if end := trace[len(trace)-1].LogicalTime; end < 400+2*invariantpkg.DefaultLivenessBound {
+			t.Fatalf("run ended at %d, too early to prove anything", end)
+		}
+		if len(rec.Violations()) != 0 {
+			t.Fatalf("seed %d: 2 of 5 nodes cannot make progress; that is not a violation: %s", seed, rec.Violations()[0].InvariantName)
+		}
+		// A leader among the two survivors stays one, which proves nothing.
+		last := trace[len(trace)-1].LogicalTime
+		leading := false
+		for _, ev := range trace {
+			leading = leading || (ev.LogicalTime > last-1000 && ev.EventKind == EventTimerFire && string(ev.EventDetail) == "1")
+		}
+		leaderless = leaderless || !leading
+	}
+	if !leaderless {
+		t.Fatal("no seed lost its leader")
+	}
+}
+
+func TestReproduceNeedsTheMessageToExist(t *testing.T) {
+	trace, _, cfg := run(t, 11, 1500, scenarios()["slow network"], "")
+	events, err := DecodeTrace(trace)
+	if err != nil {
+		t.Fatal(err)
+	}
+	var arrivals []ReplayEvent
+	for _, ev := range events {
+		if ev.Kind == EventMessageArrival {
+			arrivals = append(arrivals, ev)
+		}
+	}
+	s, _ := build(t, cfg)
+	s.invChecker = invariantpkg.NewInvariantRegistry()
+	s.invChecker.RegisterSafety(anyEvent{})
+	if ran := s.Reproduce(arrivals, "AnyEvent"); ran != nil {
+		t.Fatalf("delivered a message nobody sent: %+v", ran[0].Payload)
+	}
+}
+
+// anyEvent is violated by the first event executed.
+type anyEvent struct{}
+
+func (anyEvent) Name() string { return "AnyEvent" }
+func (anyEvent) Check(invariantpkg.ClusterState) *invariantpkg.InvariantViolation {
+	return &invariantpkg.InvariantViolation{InvariantName: "AnyEvent"}
+}
+
+func TestDiscardTraceKeepsCounts(t *testing.T) {
+	cfg := config.SimConfig{Cluster: testClusterConfig(3), MaxEvents: 300}
+	s, rec := build(t, cfg)
+	rec.DiscardTrace()
+	if trace := s.Run(); len(trace) != 0 || rec.ExecutedCount() != 300 {
+		t.Fatalf("kept %d events, counted %d", len(trace), rec.ExecutedCount())
+	}
+}

@@ -82,7 +82,7 @@ func run(port int, tracesDir string, open bool) error {
 	mux.Handle("/api/", apiServer)
 	mux.Handle("/", api.SPAHandler(frontendFS))
 
-	srv := &http.Server{Handler: mux}
+	srv := &http.Server{Handler: api.LocalOnly(mux)}
 	url := fmt.Sprintf("http://localhost:%d", actualPort)
 
 	banner(url, tracesDir)

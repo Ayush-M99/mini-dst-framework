@@ -87,6 +87,8 @@ func (b *BatchRunner) runSeed(seed uint64) BatchResult {
 		return result
 	}
 
+	recorder.DiscardTrace()
+
 	rng := sim.NewRNG(seed)
 	cluster := sim.NewClusterState(cfg.Cluster)
 	network := sim.NewFakeNetwork(cfg.Faults, rng.Split())
@@ -95,7 +97,8 @@ func (b *BatchRunner) runSeed(seed uint64) BatchResult {
 		sim.NewEventQueue(), network, faultInject, cluster, rng, recorder, b.invRegistry, cfg,
 	)
 
-	result.EventsRun = uint64(len(scheduler.Run()))
+	scheduler.Run()
+	result.EventsRun = recorder.ExecutedCount()
 	for _, v := range recorder.Violations() {
 		result.Violations = append(result.Violations, v.InvariantName)
 	}
@@ -104,7 +107,9 @@ func (b *BatchRunner) runSeed(seed uint64) BatchResult {
 	}
 	result.Passed = len(result.Violations) == 0 && result.Error == ""
 
-	if err := sim.SaveRunMetadata(sim.BuildRunMetadata(cfg, ""), result.TracePath); err != nil && result.Error == "" {
+	meta := sim.BuildRunMetadata(cfg, "")
+	meta.Violations = result.Violations
+	if err := sim.SaveRunMetadata(meta, result.TracePath); err != nil && result.Error == "" {
 		result.Error = err.Error()
 		result.Passed = false
 	}
